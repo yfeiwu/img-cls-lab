@@ -20,7 +20,7 @@ npm run preview    # 预览构建产物 http://127.0.0.1:4173
 仓库已配置 `.github/workflows/deploy.yml`：推送到 `main` 分支后，GitHub Actions 会自动执行 `npm ci && npm run build`，并把 `dist/` 发布到 GitHub Pages。
 
 - 首次使用前，在仓库 **Settings → Pages → Build and deployment** 中把 **Source** 设为 **GitHub Actions**（如果通过 API 或工作流已开启则可跳过）。
-- 发布完成后，演示地址为：`https://<你的 GitHub 用户名>.github.io/shixiang-image-classification-lab/`
+- 发布完成后，演示地址为：`https://yfeiwu.github.io/shixiang-image-classification-lab/`
 - 也可以在 Actions 页面手动触发 `workflow_dispatch` 重新部署。
 
 本地验证子路径部署效果的方法：把 `dist/` 复制到某个目录下的 `shixiang-image-classification-lab/` 子文件夹，用任意静态服务器托管该父目录，然后访问 `http://127.0.0.1:8000/shixiang-image-classification-lab/`。
