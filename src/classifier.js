@@ -1,0 +1,784 @@
+import { IMAGENET_ZH } from './data/imagenet-zh.js';
+import { IMAGENET_EN } from './data/imagenet-en.js';
+import { $, $$, softmax, formatPct, toast, loadImage } from './utils.js';
+
+const MODEL_URL = 'model/model.json';
+const INPUT_SIZE = 224;
+const SOURCE_SIZE = 420;
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 52;
+
+const SAMPLES = [
+  { id: 'cat', name: '猫', file: 'samples/cat.jpg' },
+  { id: 'dog', name: '小狗', file: 'samples/dog.jpg' },
+  { id: 'panda', name: '熊猫', file: 'samples/panda.jpg' },
+  { id: 'coffee', name: '咖啡', file: 'samples/coffee.jpg' },
+  { id: 'pizza', name: '披萨', file: 'samples/pizza.jpg' },
+  { id: 'strawberry', name: '草莓', file: 'samples/strawberry.jpg' },
+  { id: 'car', name: '跑车', file: 'samples/car.jpg' },
+  { id: 'guitar', name: '吉他', file: 'samples/guitar.jpg' },
+];
+
+const MODES = {
+  normal: {
+    desc: '模型看到完整的 224 × 224 彩色图。换一种处理方式，再让它猜一次。',
+  },
+  pixel: {
+    desc: '先缩到 32 × 32，再放大回 224 × 224。细节被抹掉，模型只能靠大致轮廓和色块来判断。',
+  },
+  gray: {
+    desc: '去掉颜色，只保留明暗。对依赖花色、材质或颜色区分的类别来说，线索变少了。',
+  },
+  blur: {
+    desc: '对图像做高斯模糊，边缘和纹理变软。看看模型是会抓大放小，还是被模糊带偏。',
+  },
+};
+
+const BAR_COLORS = ['#FF6B3D', '#F4C55B', '#46D3B8', '#7FA7E8', '#C2A8F0'];
+
+const FM_STAGES = [
+  { node: 'module_apply_default/MobilenetV2/Conv/Relu6', shapes: '112 × 112 × 32' },
+  { node: 'module_apply_default/MobilenetV2/expanded_conv_5/project/BatchNorm/FusedBatchNorm/Mul', shapes: '28 × 28 × 32' },
+  { node: 'module_apply_default/MobilenetV2/Conv_1/Relu6', shapes: '7 × 7 × 1280' },
+];
+
+export function initClassifier() {
+  /* ---------- DOM ---------- */
+  const dropzone = $('#dropzone');
+  const sourcePreview = $('#sourcePreview');
+  const dropPlaceholder = $('#dropPlaceholder');
+  const stageTag = $('#stageTag');
+  const inputMeta = $('#inputMeta');
+  const seenCanvas = $('#seenCanvas');
+  const seenCtx = seenCanvas.getContext('2d');
+  const pixelGrid = $('#pixelGrid');
+  const gridToggle = $('#gridToggle');
+  const uploadBtn = $('#uploadBtn');
+  const heroUploadBtn = $('#heroUploadBtn');
+  const fileInput = $('#fileInput');
+  const sampleStrip = $('#sampleStrip');
+  const resultLoading = $('#resultLoading');
+  const resultLive = $('#resultLive');
+  const resultError = $('#resultError');
+  const loadingTitle = $('#loadingTitle');
+  const loadingSub = $('#loadingSub');
+  const errorText = $('#errorText');
+  const retryBtn = $('#retryBtn');
+  const top1Zh = $('#top1Zh');
+  const top1En = $('#top1En');
+  const top1Prob = $('#top1Prob');
+  const gaugeCircle = $('#gaugeCircle');
+  const confNote = $('#confNote');
+  const probList = $('#probList');
+  const restProb = $('#restProb');
+  const modeDelta = $('#modeDelta');
+  const modeDesc = $('#modeDesc');
+  const modeControl = $('#modeControl');
+  const featureMapsEl = $('#featureMaps');
+  const modelBadge = $('#modelBadge');
+  const modelStatusText = $('#modelStatusText');
+  const navModelPill = $('#navModelPill');
+  const navModelText = $('#navModelText');
+  const heroTopZh = $('#heroTopZh');
+  const heroTopProb = $('#heroTopProb');
+  const heroTopEn = $('#heroTopEn');
+  const heroBars = $$('.fc-bars b');
+
+  /* ---------- state ---------- */
+  let tf = null;
+  let tfModel = null;
+  let modelState = 'idle';
+  let modelPromise = null;
+  let fmEnabled = true;
+  let fmWarned = false;
+
+  let current = null; // { key, label, shortName, sourceCanvas, previewUrl, sampleId, isUpload }
+  let currentMode = 'normal';
+  let baseline = null; // { key, prob, zh }
+  let runToken = 0;
+  let initialised = false;
+
+  /* ---------- status ---------- */
+  function setModelStatus(state, text, shortText) {
+    modelState = state;
+    modelBadge.dataset.state = state;
+    modelStatusText.textContent = text;
+    navModelPill.dataset.state = state;
+    navModelText.textContent = shortText || text;
+  }
+
+  function showState(name) {
+    resultLoading.hidden = name !== 'loading';
+    resultLive.hidden = name !== 'live';
+    resultError.hidden = name !== 'error';
+  }
+
+  /* ---------- image preparation ---------- */
+  function buildSquareSource(drawable, w, h, name) {
+    const canvas = document.createElement('canvas');
+    canvas.width = SOURCE_SIZE;
+    canvas.height = SOURCE_SIZE;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#0f1e1c';
+    ctx.fillRect(0, 0, SOURCE_SIZE, SOURCE_SIZE);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const side = Math.min(w, h);
+    const sx = (w - side) / 2;
+    const sy = (h - side) / 2;
+    ctx.drawImage(drawable, sx, sy, side, side, 0, 0, SOURCE_SIZE, SOURCE_SIZE);
+    return canvas;
+  }
+
+  function makeSeenImage(mode) {
+    const src = current.sourceCanvas;
+    seenCtx.save();
+    seenCtx.setTransform(1, 0, 0, 1, 0, 0);
+    seenCtx.clearRect(0, 0, INPUT_SIZE, INPUT_SIZE);
+    seenCtx.fillStyle = '#0f1e1c';
+    seenCtx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
+    seenCtx.imageSmoothingEnabled = true;
+    seenCtx.imageSmoothingQuality = 'high';
+
+    if (mode === 'pixel') {
+      const tmp = document.createElement('canvas');
+      tmp.width = 32;
+      tmp.height = 32;
+      const tctx = tmp.getContext('2d');
+      tctx.imageSmoothingEnabled = true;
+      tctx.imageSmoothingQuality = 'high';
+      tctx.drawImage(src, 0, 0, 32, 32);
+      seenCtx.imageSmoothingEnabled = false;
+      seenCtx.drawImage(tmp, 0, 0, INPUT_SIZE, INPUT_SIZE);
+      seenCtx.imageSmoothingEnabled = true;
+    } else if (mode === 'gray') {
+      if ('filter' in seenCtx) {
+        seenCtx.filter = 'grayscale(1)';
+        seenCtx.drawImage(src, 0, 0, INPUT_SIZE, INPUT_SIZE);
+        seenCtx.filter = 'none';
+      } else {
+        seenCtx.drawImage(src, 0, 0, INPUT_SIZE, INPUT_SIZE);
+        const imgData = seenCtx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          d[i] = d[i + 1] = d[i + 2] = y;
+        }
+        seenCtx.putImageData(imgData, 0, 0);
+      }
+    } else if (mode === 'blur') {
+      if ('filter' in seenCtx) {
+        // 稍微放大并出血，避免模糊后边缘发黑
+        const bleed = 14;
+        seenCtx.filter = 'blur(5px)';
+        seenCtx.drawImage(src, -bleed, -bleed, INPUT_SIZE + bleed * 2, INPUT_SIZE + bleed * 2);
+        seenCtx.filter = 'none';
+      } else {
+        seenCtx.drawImage(src, 0, 0, INPUT_SIZE, INPUT_SIZE);
+      }
+    } else {
+      seenCtx.drawImage(src, 0, 0, INPUT_SIZE, INPUT_SIZE);
+    }
+    seenCtx.restore();
+  }
+
+  /* ---------- model ---------- */
+  async function ensureModel() {
+    if (modelState === 'ready' && tfModel) return tfModel;
+    if (modelPromise) return modelPromise;
+
+    setModelStatus('loading', '正在加载模型…', '模型加载中…');
+    modelPromise = (async () => {
+      const mod = await import('@tensorflow/tfjs');
+      tf = mod;
+      try {
+        await tf.setBackend('webgl');
+        await tf.ready();
+      } catch (err) {
+        console.warn('[识相] WebGL 不可用，改用 CPU 后端', err);
+        await tf.setBackend('cpu');
+        await tf.ready();
+      }
+      const model = await tf.loadGraphModel(MODEL_URL);
+      tfModel = model;
+
+      // 预热：提前编译着色器 / 分配显存，避免第一次推理特别慢
+      const warm = tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 3]);
+      const out = tfModel.predict(warm);
+      await out.data();
+      out.dispose();
+      warm.dispose();
+
+      setModelStatus('ready', '模型已就绪 · 本地运行', '模型已就绪');
+      return tfModel;
+    })();
+
+    try {
+      return await modelPromise;
+    } catch (err) {
+      modelState = 'error';
+      modelPromise = null;
+      setModelStatus('error', '模型加载失败', '模型加载失败');
+      throw err;
+    }
+  }
+
+  async function runGraph(fn) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (tf && tf.getBackend() !== 'cpu') {
+        console.warn('[识相] 推理出错，切换 CPU 后端重试', err);
+        try {
+          await tf.setBackend('cpu');
+          return await fn();
+        } catch (err2) {
+          throw err2;
+        }
+      }
+      throw err;
+    }
+  }
+
+  async function predictProbs(input) {
+    return runGraph(async () => {
+      const logitsTensor = tfModel.predict(input);
+      let data;
+      try {
+        data = await logitsTensor.data();
+      } finally {
+        logitsTensor.dispose();
+      }
+      // 输出长度 1001，第 0 位是背景类，舍去后对 1000 个类别做 softmax
+      const logits = data.slice(1, 1001);
+      return softmax(logits);
+    });
+  }
+
+  async function computeFeatureMaps(input) {
+    if (!fmEnabled) return null;
+    try {
+      return await runGraph(async () => {
+        const outputs = tfModel.execute(input, FM_STAGES.map((s) => s.node));
+        const tensors = Array.isArray(outputs) ? outputs : [outputs];
+        const stages = [];
+        try {
+          for (const tensor of tensors) {
+            const shape = tensor.shape;
+            if (shape.length !== 4) continue;
+            const [, h, w, c] = shape;
+            const data = await tensor.data();
+            const picks = pickChannels(data, h, w, c, 4);
+            stages.push({ h, w, c, data, picks });
+          }
+        } finally {
+          tensors.forEach((t) => t.dispose());
+        }
+        return stages.length === FM_STAGES.length ? stages : null;
+      });
+    } catch (err) {
+      fmEnabled = false;
+      if (!fmWarned) {
+        fmWarned = true;
+        console.warn('[识相] 当前环境无法提取中间层特征图，已隐藏该模块', err);
+      }
+      return null;
+    }
+  }
+
+  function pickChannels(data, h, w, c, count) {
+    const pixels = h * w;
+    const stats = [];
+    for (let ch = 0; ch < c; ch++) {
+      let sum = 0;
+      let sum2 = 0;
+      let max = 0;
+      for (let p = 0; p < pixels; p++) {
+        const v = data[p * c + ch];
+        sum += v;
+        sum2 += v * v;
+        if (v > max) max = v;
+      }
+      const mean = sum / pixels;
+      const variance = sum2 / pixels - mean * mean;
+      stats.push({ ch, max, score: variance + mean * mean * 0.15 });
+    }
+    stats.sort((a, b) => b.score - a.score);
+    return stats.slice(0, Math.min(count, c));
+  }
+
+  const HEAT_STOPS = [
+    [0.0, [9, 20, 24]],
+    [0.26, [13, 76, 94]],
+    [0.5, [18, 148, 130]],
+    [0.74, [242, 193, 86]],
+    [1.0, [255, 247, 224]],
+  ];
+
+  function heatColor(t) {
+    const x = Math.min(1, Math.max(0, t));
+    for (let i = 1; i < HEAT_STOPS.length; i++) {
+      if (x <= HEAT_STOPS[i][0]) {
+        const [p0, c0] = HEAT_STOPS[i - 1];
+        const [p1, c1] = HEAT_STOPS[i];
+        const k = (x - p0) / (p1 - p0 || 1);
+        return [c0[0] + (c1[0] - c0[0]) * k, c0[1] + (c1[1] - c0[1]) * k, c0[2] + (c1[2] - c0[2]) * k];
+      }
+    }
+    return HEAT_STOPS[HEAT_STOPS.length - 1][1];
+  }
+
+  function renderFeatureMaps(stages) {
+    featureMapsEl.hidden = false;
+    stages.forEach((stage, si) => {
+      const holder = document.getElementById('fmStage' + si);
+      if (!holder) return;
+      holder.innerHTML = '';
+      const { h, w, c, data, picks } = stage;
+      picks.forEach((pick) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        const img = ctx.createImageData(w, h);
+        const ch = pick.ch;
+        let min = Infinity;
+        let max = -Infinity;
+        for (let p = 0; p < h * w; p++) {
+          const v = data[p * c + ch];
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+        const range = max - min || 1;
+        for (let p = 0; p < h * w; p++) {
+          const norm = (data[p * c + ch] - min) / range;
+          const [r, g, b] = heatColor(Math.pow(norm, 0.62));
+          const o = p * 4;
+          img.data[o] = r;
+          img.data[o + 1] = g;
+          img.data[o + 2] = b;
+          img.data[o + 3] = 255;
+        }
+        ctx.putImageData(img, 0, 0);
+        const cell = document.createElement('div');
+        cell.className = 'fm-cell';
+        const label = document.createElement('span');
+        label.textContent = '#' + ch;
+        cell.append(canvas, label);
+        holder.appendChild(cell);
+      });
+    });
+  }
+
+  /* ---------- rendering ---------- */
+  function topKFromProbs(probs, k) {
+    const pairs = new Array(probs.length);
+    for (let i = 0; i < probs.length; i++) pairs[i] = i;
+    pairs.sort((a, b) => probs[b] - probs[a]);
+    return pairs.slice(0, k).map((idx) => ({
+      index: idx,
+      prob: probs[idx],
+      zh: IMAGENET_ZH[idx] || `类别 ${idx}`,
+      en: IMAGENET_EN[idx] || `class ${idx}`,
+    }));
+  }
+
+  function renderResult(top5, mode) {
+    showState('live');
+    const top = top5[0];
+    const pct = top.prob * 100;
+
+    top1Zh.textContent = top.zh;
+    top1En.textContent = top.en;
+    top1Prob.textContent = pct >= 10 ? Math.round(pct).toString() : pct.toFixed(1);
+    gaugeCircle.style.strokeDashoffset = String(GAUGE_CIRCUMFERENCE * (1 - Math.min(1, Math.max(0, top.prob))));
+    gaugeCircle.style.stroke = top.prob >= 0.6 ? 'var(--orange)' : top.prob >= 0.35 ? '#F4C55B' : '#7FA7E8';
+
+    if (top.prob >= 0.7) {
+      confNote.textContent = `模型对「${top.zh}」相当笃定。但请记住：置信度高不等于一定正确，它只是对当前这张图的相对把握。`;
+    } else if (top.prob >= 0.4) {
+      confNote.textContent = `模型比较倾向「${top.zh}」，同时也给别的类别留了一些可能。继续看看下面的 Top-5。`;
+    } else {
+      confNote.textContent = `模型有点犹豫。输入模糊、主体太小，或者答案不在 1000 个类别里时，常出现这种情况。`;
+    }
+
+    probList.innerHTML = top5
+      .map((item, i) => {
+        const pctText = formatPct(item.prob);
+        const bar = BAR_COLORS[i] || BAR_COLORS[4];
+        return `
+          <li class="prob-row${i === 0 ? ' is-top' : ''}">
+            <span class="prob-rank">${String(i + 1).padStart(2, '0')}</span>
+            <div class="prob-main">
+              <div class="prob-names">
+                <span class="prob-zh">${item.zh}</span>
+                <span class="prob-en">${item.en}</span>
+              </div>
+              <div class="prob-track"><div class="prob-fill" style="--bar:${bar}"></div></div>
+            </div>
+            <span class="prob-pct">${pctText}</span>
+          </li>`;
+      })
+      .join('');
+
+    const sumTop = top5.reduce((acc, item) => acc + item.prob, 0);
+    restProb.textContent = formatPct(Math.max(0, 1 - sumTop));
+
+    // 下一帧再设置宽度，保证过渡动画生效
+    requestAnimationFrame(() => {
+      $$('.prob-fill', probList).forEach((el, i) => {
+        el.style.width = Math.max(1.2, top5[i].prob * 100).toFixed(2) + '%';
+      });
+    });
+
+    updateModeDelta(top5, mode);
+    updateHeroCard(top5);
+  }
+
+  function updateModeDelta(top5, mode) {
+    if (mode === 'normal') {
+      if (current) baseline = { key: current.key, prob: top5[0].prob, zh: top5[0].zh };
+      modeDelta.hidden = true;
+      return;
+    }
+    if (!baseline || !current || baseline.key !== current.key) {
+      modeDelta.hidden = true;
+      return;
+    }
+    const diff = (top5[0].prob - baseline.prob) * 100;
+    let trend;
+    if (Math.abs(diff) < 0.05) trend = '几乎不变';
+    else trend = `${diff > 0 ? '上升' : '下降'} <b>${Math.abs(diff).toFixed(1)}</b> 个百分点`;
+    const changed = baseline.zh !== top5[0].zh;
+    const tail = changed
+      ? `，答案从「${baseline.zh}」变成了「${top5[0].zh}」`
+      : '，答案没变';
+    modeDelta.innerHTML = `和「原图」相比：Top-1 置信度从 <b>${(baseline.prob * 100).toFixed(1)}%</b> 变为 <b>${(top5[0].prob * 100).toFixed(1)}%</b>（${trend}）${tail}。`;
+    modeDelta.hidden = false;
+  }
+
+  function updateHeroCard(top5) {
+    if (!top5 || !top5.length) return;
+    heroTopZh.textContent = top5[0].zh;
+    heroTopProb.textContent = Math.round(top5[0].prob * 100) + '%';
+    heroTopEn.textContent = top5[0].en;
+    top5.slice(0, 3).forEach((item, i) => {
+      if (heroBars[i]) heroBars[i].style.width = Math.max(2, Math.min(100, item.prob * 100)).toFixed(1) + '%';
+    });
+  }
+
+  /* ---------- inference flow ---------- */
+  function setMode(mode, { silent = false } = {}) {
+    currentMode = mode;
+    $$('.seg-btn', modeControl).forEach((btn) => {
+      const active = btn.dataset.mode === mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    modeDesc.textContent = MODES[mode].desc;
+    if (!silent && current) analyze();
+  }
+
+  async function analyze() {
+    if (!current) return;
+    const token = ++runToken;
+    const mode = currentMode;
+
+    makeSeenImage(mode);
+    dropzone.classList.add('is-scanning');
+    showState('loading');
+    if (modelState === 'ready') {
+      loadingTitle.textContent = '模型正在读图…';
+      loadingSub.textContent = '正在做一次前向传播：224 × 224 × 3 的输入，算出 1000 个类别的分数。';
+    } else {
+      loadingTitle.textContent = '正在加载 MobileNetV2 模型…';
+      loadingSub.textContent = '首次打开需要读取约 14 MB 的本地模型文件，通常只需几秒。';
+    }
+
+    try {
+      await ensureModel();
+      if (token !== runToken) return;
+
+      const input = tf.tidy(() => {
+        // 模型输入：像素缩放到 [-1, 1]，并增加 batch 维度
+        return tf.browser.fromPixels(seenCanvas).toFloat().div(127.5).sub(1).expandDims(0);
+      });
+
+      let stages = null;
+      try {
+        const probs = await predictProbs(input);
+        if (token !== runToken) return;
+        // 先呈现分类结果，再提取中间层特征图：不让特征图渲染拖慢主结果的显示
+        renderResult(topKFromProbs(probs, 5), mode);
+        stages = await computeFeatureMaps(input);
+      } finally {
+        input.dispose();
+      }
+
+      if (token !== runToken) return;
+      if (stages) renderFeatureMaps(stages);
+      else featureMapsEl.hidden = true;
+    } catch (err) {
+      if (token !== runToken) return;
+      console.error('[识相] 识别失败：', err);
+      errorText.textContent =
+        modelState === 'error'
+          ? '模型文件没能加载成功。请确认本地服务正常后刷新页面重试；如果正在使用预览，请稍等片刻再点一次。'
+          : '这张图片可能已损坏或格式不受支持。换一张 JPG / PNG 图片再试，或刷新页面重试。';
+      showState('error');
+      featureMapsEl.hidden = true;
+    } finally {
+      if (token === runToken) dropzone.classList.remove('is-scanning');
+    }
+  }
+
+  function attachCurrent(next, { meta, tag, convName, sampleId = null }) {
+    // 清理上一张上传图的 object URL
+    if (current && current.previewUrl && current.previewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(current.previewUrl);
+    }
+    current = { ...next, sampleId };
+    baseline = null;
+    modeDelta.hidden = true;
+
+    if (next.previewUrl) {
+      sourcePreview.src = next.previewUrl;
+      sourcePreview.hidden = false;
+      dropPlaceholder.hidden = true;
+    }
+    stageTag.textContent = tag;
+    inputMeta.textContent = meta;
+
+    $$('.sample-btn', sampleStrip).forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.id === sampleId);
+      btn.setAttribute('aria-pressed', btn.dataset.id === sampleId ? 'true' : 'false');
+    });
+
+    window.dispatchEvent(
+      new CustomEvent('shixiang:image', {
+        detail: { canvas: next.sourceCanvas, name: convName },
+      })
+    );
+  }
+
+  /* ---------- sample images ---------- */
+  function buildSampleStrip() {
+    sampleStrip.innerHTML = SAMPLES.map(
+      (s) =>
+        `<button type="button" class="sample-btn" data-id="${s.id}" aria-pressed="false" title="试试示例：${s.name}">
+          <img src="${s.file}" alt="${s.name}" loading="lazy" width="96" height="96" />
+          <span>${s.name}</span>
+        </button>`
+    ).join('');
+    sampleStrip.addEventListener('click', (e) => {
+      const btn = e.target.closest('.sample-btn');
+      if (!btn) return;
+      selectSample(btn.dataset.id);
+    });
+  }
+
+  async function selectSample(id) {
+    const sample = SAMPLES.find((s) => s.id === id) || SAMPLES[0];
+    setMode('normal', { silent: true });
+    // 先同步选中态，再加载图片
+    $$('.sample-btn', sampleStrip).forEach((btn) => {
+      const active = btn.dataset.id === sample.id;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    showState('loading');
+    dropzone.classList.add('is-scanning');
+    try {
+      const img = await loadImage(sample.file);
+      const sourceCanvas = buildSquareSource(img, img.naturalWidth, img.naturalHeight, sample.name);
+      attachCurrent(
+        {
+          key: 'sample:' + sample.id,
+          label: `示例「${sample.name}」`,
+          shortName: sample.name,
+          sourceCanvas,
+          previewUrl: sample.file,
+          isUpload: false,
+        },
+        {
+          meta: `${img.naturalWidth} × ${img.naturalHeight} · 离线示例`,
+          tag: `示例 · ${sample.name}`,
+          convName: `示例「${sample.name}」`,
+          sampleId: sample.id,
+        }
+      );
+      await analyze();
+    } catch (err) {
+      console.error('[识相] 示例图加载失败：', err);
+      errorText.textContent = '示例图片没有加载成功，请刷新页面重试，或直接上传一张本地图片。';
+      showState('error');
+      dropzone.classList.remove('is-scanning');
+    }
+  }
+
+  function cycleSample() {
+    const idx = current && current.sampleId ? SAMPLES.findIndex((s) => s.id === current.sampleId) : -1;
+    const next = SAMPLES[(idx + 1) % SAMPLES.length];
+    selectSample(next.id);
+  }
+
+  /* ---------- upload ---------- */
+  function openFilePicker() {
+    fileInput.click();
+  }
+
+  async function handleFile(file) {
+    if (!file) return;
+    const looksLikeImage = file.type ? file.type.startsWith('image/') : /\.(jpe?g|png|webp|gif|bmp|avif|svg)$/i.test(file.name || '');
+    if (!looksLikeImage) {
+      toast('这看起来不是图片文件，请选择 JPG、PNG 或 WebP 图片。');
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      toast('图片有点大（超过 25 MB），换一张小一点的吧。');
+      return;
+    }
+
+    const url = URL.createObjectURL(file);
+    let drawable = null;
+    let width = 0;
+    let height = 0;
+    try {
+      if ('createImageBitmap' in window) {
+        try {
+          const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          drawable = bmp;
+          width = bmp.width;
+          height = bmp.height;
+        } catch (err) {
+          drawable = null;
+        }
+      }
+      if (!drawable) {
+        const img = await loadImage(url);
+        drawable = img;
+        width = img.naturalWidth;
+        height = img.naturalHeight;
+      }
+      if (!width || !height) throw new Error('图片尺寸无效');
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      toast('没能读懂这张图片，换一张 JPG 或 PNG 试试。');
+      return;
+    }
+
+    const sourceCanvas = buildSquareSource(drawable, width, height);
+    if (drawable && typeof drawable.close === 'function') drawable.close();
+
+    setMode('normal', { silent: true });
+    attachCurrent(
+      {
+        key: 'upload:' + Date.now(),
+        label: '上传的图片',
+        shortName: '上传的图片',
+        sourceCanvas,
+        previewUrl: url,
+        isUpload: true,
+      },
+      {
+        meta: `${width} × ${height} · 本地图片`,
+        tag: '我的图片',
+        convName: '你上传的图片',
+        sampleId: null,
+      }
+    );
+    await analyze();
+  }
+
+  /* ---------- events ---------- */
+  uploadBtn.addEventListener('click', openFilePicker);
+  heroUploadBtn.addEventListener('click', () => {
+    const demo = $('#demo');
+    if (demo) demo.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setTimeout(openFilePicker, 420);
+  });
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    handleFile(file);
+  });
+
+  dropzone.addEventListener('click', (e) => {
+    if (e.target.closest('.seen-card')) return;
+    openFilePicker();
+  });
+  dropzone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openFilePicker();
+    }
+  });
+  ['dragenter', 'dragover'].forEach((type) => {
+    dropzone.addEventListener(type, (e) => {
+      e.preventDefault();
+      dropzone.classList.add('is-dragover');
+    });
+  });
+  dropzone.addEventListener('dragleave', (e) => {
+    if (!dropzone.contains(e.relatedTarget)) dropzone.classList.remove('is-dragover');
+  });
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('is-dragover');
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    handleFile(file);
+  });
+  // 防止文件被拖到页面其他位置时浏览器直接打开它
+  window.addEventListener('dragover', (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
+  });
+  window.addEventListener('drop', (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
+  });
+
+  gridToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const show = pixelGrid.hidden;
+    pixelGrid.hidden = !show;
+    gridToggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+    gridToggle.textContent = show ? '隐藏网格' : '像素网格';
+  });
+
+  modeControl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    setMode(btn.dataset.mode);
+  });
+
+  retryBtn.addEventListener('click', () => {
+    if (modelState === 'error') {
+      modelPromise = null;
+      modelState = 'idle';
+    }
+    analyze();
+  });
+
+  // 初始状态
+  setModelStatus('loading', '正在准备模型…', '模型加载中…');
+  buildSampleStrip();
+  setMode('normal', { silent: true });
+  showState('loading');
+
+  // 稍等首屏绘制完成后再开始加载示例与模型
+  const start = () => {
+    if (initialised) return;
+    initialised = true;
+    selectSample('cat');
+  };
+  if ('requestIdleCallback' in window) {
+    window.requestIdleCallback(start, { timeout: 450 });
+  } else {
+    setTimeout(start, 120);
+  }
+
+  return {
+    upload: openFilePicker,
+    cycleSample,
+    selectSample,
+    isReady: () => modelState === 'ready',
+  };
+}
