@@ -554,7 +554,7 @@ export function initClassifier() {
     });
 
     window.dispatchEvent(
-      new CustomEvent('shixiang:image', {
+      new CustomEvent('img-cls-lab:image', {
         detail: { canvas: next.sourceCanvas, name: convName },
       })
     );

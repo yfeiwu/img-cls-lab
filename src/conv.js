@@ -214,7 +214,7 @@ export function initConvLab() {
   });
   outputCanvas.addEventListener('pointercancel', hideInspect);
 
-  window.addEventListener('shixiang:image', (e) => {
+  window.addEventListener('img-cls-lab:image', (e) => {
     const detail = e.detail || {};
     if (detail.canvas) {
       if (detail.name) sourceName.textContent = detail.name;

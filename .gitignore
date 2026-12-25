@@ -2,8 +2,14 @@
 node_modules/
 dist/
 
-# 本地工具与记忆
+# 编辑器
+.vscode/
+.idea/
+
+# 本地工具、测试产物与记忆
 .workbuddy/
+.playwright-cli/
+test-results/
 
 # 系统与日志
 .DS_Store

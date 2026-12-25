@@ -1,12 +1,12 @@
 {
-  "name": "shixiang-image-classification-lab",
+  "name": "img-cls-lab",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "识相实验室：面向初学者的图像分类互动演示网站",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && cp -r public/. dist/",
+    "build": "vite build && node scripts/copy-public.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173"
   },
   "dependencies": {

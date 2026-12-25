@@ -13,17 +13,17 @@ npm run build      # 构建到 dist/（含离线模型、字体、示例图）
 npm run preview    # 预览构建产物 http://127.0.0.1:4173
 ```
 
-> 构建脚本采用 `vite build && cp -r public/. dist/`，因为 `vite.config.js` 中设置了 `publicDir: false`，静态资源在构建后直接复制进 `dist/`。站点内所有资源（模型、字体、示例图、脚本）都使用相对路径，`base` 为 `'./'`，因此 `dist/` 既可以放在域名根目录，也可以直接放在任意子路径下。
+> 构建脚本采用 `vite build && node scripts/copy-public.mjs`，因为 `vite.config.js` 中设置了 `publicDir: false`，静态资源在构建后由跨平台 Node 脚本复制进 `dist/`，不依赖 POSIX `cp`。站点内所有资源（模型、字体、示例图、脚本）都使用相对路径，`base` 为 `'./'`，因此 `dist/` 既可以放在域名根目录，也可以直接放在任意子路径下。
 
 ## 在线演示（GitHub Pages）
 
 仓库已配置 `.github/workflows/deploy.yml`：推送到 `main` 分支后，GitHub Actions 会自动执行 `npm ci && npm run build`，并把 `dist/` 发布到 GitHub Pages。
 
 - 首次使用前，在仓库 **Settings → Pages → Build and deployment** 中把 **Source** 设为 **GitHub Actions**（如果通过 API 或工作流已开启则可跳过）。
-- 发布完成后，演示地址为：`https://yfeiwu.github.io/shixiang-image-classification-lab/`
+- 发布完成后，演示地址为：`https://yfeiwu.github.io/img-cls-lab/`
 - 也可以在 Actions 页面手动触发 `workflow_dispatch` 重新部署。
 
-本地验证子路径部署效果的方法：把 `dist/` 复制到某个目录下的 `shixiang-image-classification-lab/` 子文件夹，用任意静态服务器托管该父目录，然后访问 `http://127.0.0.1:8000/shixiang-image-classification-lab/`。
+本地验证子路径部署效果的方法：把 `dist/` 复制到某个目录下的 `img-cls-lab/` 子文件夹，用任意静态服务器托管该父目录，然后访问 `http://127.0.0.1:8000/img-cls-lab/`。
 
 ## 页面上有什么
 
@@ -60,6 +60,7 @@ public/
     fonts.css              得意黑 / Space Grotesk / Instrument Serif 的 @font-face（相对路径）
     noto-sans-sc/          思源黑体可变字体及其样式表
   favicon.svg
+scripts/copy-public.mjs   跨平台静态资源复制脚本（构建时调用）
 scripts/qa-*.mjs          Playwright 实测脚本（桌面流程、移动端布局与触摸、性能计时）
 ```
 
