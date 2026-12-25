@@ -41,7 +41,7 @@ export function loadImage(url) {
     const img = new Image();
     img.decoding = 'async';
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('图片加载失败'));
+    img.onerror = () => reject(new Error('Image load failed'));
     img.src = url;
   });
 }

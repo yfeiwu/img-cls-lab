@@ -1,51 +1,50 @@
 import { $, $$, clamp, loadImage } from './utils.js';
+import { t } from './i18n.js';
 
 const N = 420;
 
 const FILTERS = {
   'edge-v': {
-    tag: '边缘检测 · 垂直方向',
+    tagKey: 'conv.tagEdgeV',
     kernel: [-1, 0, 1, -2, 0, 2, -1, 0, 1],
     divisor: 1,
     bias: 128,
-    formula: '输出 = clamp( Σ 像素 × 权重 + 128 )',
-    desc: '左右亮度差得越多，响应越强。它擅长找出竖直方向的轮廓，比如猫耳朵的边缘、桌角或门框。',
+    formulaKey: 'conv.formulaBias',
+    descKey: 'conv.descEdgeV',
   },
   'edge-h': {
-    tag: '边缘检测 · 水平方向',
+    tagKey: 'conv.tagEdgeH',
     kernel: [-1, -2, -1, 0, 0, 0, 1, 2, 1],
     divisor: 1,
     bias: 128,
-    formula: '输出 = clamp( Σ 像素 × 权重 + 128 )',
-    desc: '上下亮度差得越多，响应越强。横线、地平线、屋顶边缘这类水平轮廓会在结果里亮起来。',
+    formulaKey: 'conv.formulaBias',
+    descKey: 'conv.descEdgeH',
   },
   sharpen: {
-    tag: '锐化 · 突出细节',
+    tagKey: 'conv.tagSharpen',
     kernel: [0, -1, 0, -1, 5, -1, 0, -1, 0],
     divisor: 1,
     bias: 0,
-    formula: '输出 = clamp( Σ 像素 × 权重 )',
-    desc: '中间像素拿 5 份，再减去上、下、左、右各 1 份。边缘两侧的反差被拉大，细节看起来更“脆”。',
+    formulaKey: 'conv.formulaPlain',
+    descKey: 'conv.descSharpen',
   },
   blur: {
-    tag: '模糊 · 加权平均',
+    tagKey: 'conv.tagBlur',
     kernel: [1, 2, 1, 2, 4, 2, 1, 2, 1],
     divisor: 16,
     bias: 0,
-    formula: '输出 = ( Σ 像素 × 权重 ) ÷ 16',
-    desc: '周围 9 个像素按距离加权平均，越靠中心权重越大。细节被抹平，就像近视眼看东西。',
+    formulaKey: 'conv.formulaDiv',
+    descKey: 'conv.descBlur',
   },
   emboss: {
-    tag: '浮雕 · 明暗塑形',
+    tagKey: 'conv.tagEmboss',
     kernel: [-2, -1, 0, -1, 1, 1, 0, 1, 2],
     divisor: 1,
     bias: 128,
-    formula: '输出 = clamp( Σ 像素 × 权重 + 128 )',
-    desc: '左上角减、右下角加，把亮度的变化变成类似浮雕的明暗效果，看起来像被一束斜光照亮。',
+    formulaKey: 'conv.formulaBias',
+    descKey: 'conv.descEmboss',
   },
 };
-
-const HINT = '把鼠标移到右边的结果图上（或轻点一下），看看某个输出像素是怎么算出来的。图像外圈按 0 处理。';
 
 export function initConvLab() {
   const originalCanvas = $('#convOriginal');
@@ -67,6 +66,9 @@ export function initConvLab() {
   const out = new Float32Array(N * N);
   let filterKey = 'edge-v';
   let hasImage = false;
+  let nameKey = null;
+  let nameVars = null;
+  let lastInspect = null;
 
   function drawGrayscaleToCanvases() {
     const imgData = originalCtx.createImageData(N, N);
@@ -143,9 +145,9 @@ export function initConvLab() {
         return `<div class="kernel-cell ${cls}">${v}</div>`;
       })
       .join('');
-    kernelFormula.textContent = f.formula;
-    filterTag.textContent = f.tag;
-    filterDesc.textContent = f.desc;
+    kernelFormula.textContent = t(f.formulaKey);
+    filterTag.textContent = t(f.tagKey);
+    filterDesc.textContent = t(f.descKey);
     $$('.filter-btn', filterTabs).forEach((btn) => {
       const active = btn.dataset.filter === filterKey;
       btn.classList.toggle('is-active', active);
@@ -163,15 +165,12 @@ export function initConvLab() {
 
   function hideInspect() {
     winHighlight.style.opacity = '0';
-    readoutText.textContent = HINT;
+    readoutText.textContent = t('conv.readoutHint');
+    lastInspect = null;
   }
 
-  function inspectAt(clientX, clientY) {
+  function renderReadout(px, py) {
     if (!hasImage) return;
-    const rect = outputCanvas.getBoundingClientRect();
-    if (rect.width === 0) return;
-    const px = clamp(Math.floor(((clientX - rect.left) / rect.width) * N), 0, N - 1);
-    const py = clamp(Math.floor(((clientY - rect.top) / rect.height) * N), 0, N - 1);
 
     // 在原图上用高亮框标出 3×3 窗口
     winHighlight.style.left = ((px - 1) / N) * 100 + '%';
@@ -199,7 +198,25 @@ export function initConvLab() {
     const biasText = f.bias ? ` + ${f.bias}` : '';
     const rawText = Number.isInteger(withBias) ? String(withBias) : withBias.toFixed(1);
 
-    readoutText.innerHTML = `<b>窗口中心 (${px + 1}, ${py + 1})</b>：<code>${terms.join(' + ')}</code>${divText}${biasText} = <b>${rawText}</b>，截断到 0–255 后是 <b>${finalValue}</b> —— 这就是右图同一位置的像素值。`;
+    readoutText.innerHTML = t('conv.readoutHtml', {
+      x: px + 1,
+      y: py + 1,
+      terms: terms.join(' + '),
+      div: divText,
+      bias: biasText,
+      raw: rawText,
+      final: finalValue,
+    });
+    lastInspect = { px, py };
+  }
+
+  function inspectAt(clientX, clientY) {
+    if (!hasImage) return;
+    const rect = outputCanvas.getBoundingClientRect();
+    if (rect.width === 0) return;
+    const px = clamp(Math.floor(((clientX - rect.left) / rect.width) * N), 0, N - 1);
+    const py = clamp(Math.floor(((clientY - rect.top) / rect.height) * N), 0, N - 1);
+    renderReadout(px, py);
   }
 
   filterTabs.addEventListener('click', (e) => {
@@ -217,13 +234,25 @@ export function initConvLab() {
   window.addEventListener('img-cls-lab:image', (e) => {
     const detail = e.detail || {};
     if (detail.canvas) {
-      if (detail.name) sourceName.textContent = detail.name;
+      nameKey = detail.nameKey || null;
+      nameVars = detail.nameVars || null;
+      sourceName.textContent = nameKey ? t(nameKey, nameVars) : (detail.name || '');
       loadSource(detail.canvas);
     }
   });
 
+  window.addEventListener('img-cls-lab:lang', () => {
+    renderKernel();
+    sourceName.textContent = nameKey ? t(nameKey, nameVars) : sourceName.textContent;
+    if (lastInspect) renderReadout(lastInspect.px, lastInspect.py);
+    else hideInspect();
+  });
+
   renderKernel();
   hideInspect();
+  nameKey = 'conv.syncSample';
+  nameVars = { name: t('dyn.sampleCat') };
+  sourceName.textContent = t(nameKey, nameVars);
 
   // 在演示区图片同步过来之前，先用示例猫图占位
   loadImage('samples/cat.jpg')

@@ -1,4 +1,5 @@
 import { $, $$, clamp } from './utils.js';
+import { t } from './i18n.js';
 
 const MAX_EPOCHS = 700;
 const N_PER_CLASS = 110;
@@ -268,6 +269,8 @@ export function initNNLab() {
   const netCanvas = $('#nnNetCanvas');
   const netCtx = netCanvas.getContext('2d');
   const paramChip = $('#nnParamCount');
+  let insightKey = 'train.insightIdle';
+  let insightVars = null;
 
   const grid = document.createElement('canvas');
   grid.width = 72;
@@ -309,7 +312,7 @@ export function initNNLab() {
   function buildNet() {
     const sizes = [2, ...Array(cfg.layers).fill(cfg.width), 1];
     state.net = new MLP(sizes, 2026 + cfg.width * 13 + cfg.layers * 7 + cfg.dataset.length * 3);
-    paramChip.textContent = `${state.net.paramCount()} 个参数`;
+    paramChip.textContent = t('train.paramCount', { n: state.net.paramCount() });
   }
 
   /* ---------- 绘制主画布 ---------- */
@@ -569,9 +572,9 @@ export function initNNLab() {
     netCtx.textBaseline = 'middle';
     for (let l = 0; l < L; l++) {
       let label = '';
-      if (l === 0) label = '输入';
-      else if (l === L - 1) label = '输出';
-      else label = cfg.layers === 1 ? '隐藏层' : `隐藏层 ${l}`;
+      if (l === 0) label = t('train.canvasInput');
+      else if (l === L - 1) label = t('train.canvasOutput');
+      else label = cfg.layers === 1 ? t('train.canvasHidden') : t('train.canvasHiddenN', { n: l });
       netCtx.fillText(label, xOf(l), 36);
     }
     netCtx.font = `500 ${smallFont}px "Space Grotesk", sans-serif`;
@@ -585,30 +588,30 @@ export function initNNLab() {
     const pOut = nodePos(L - 1, 0);
     netCtx.textAlign = 'left';
     netCtx.fillStyle = '#B43D16';
-    netCtx.fillText('P(橙)', pOut.x + inGap, pOut.y);
+    netCtx.fillText(t('train.canvasProb'), pOut.x + inGap, pOut.y);
     netCtx.restore();
   }
 
   /* ---------- HUD & 文案 ---------- */
   function insightTextForIdle() {
-    return `还没开始训练：网络里的权重是随机的，背景的橙青分界线还很粗糙，准确率也只是碰运气。点一下「开始训练」，看它如何一步步修正。`;
+    return t('train.insightIdle');
   }
 
   function updateButtons() {
     if (state.running) {
-      trainLabel.textContent = '暂停训练';
+      trainLabel.textContent = t('train.pause');
       trainIcon.innerHTML = icons.pause;
       trainBtn.classList.add('is-running');
     } else if (state.done) {
-      trainLabel.textContent = '重新训练';
+      trainLabel.textContent = t('train.retrain');
       trainIcon.innerHTML = icons.replay;
       trainBtn.classList.remove('is-running');
     } else if (state.epoch > 0) {
-      trainLabel.textContent = '继续训练';
+      trainLabel.textContent = t('train.resume');
       trainIcon.innerHTML = icons.play;
       trainBtn.classList.remove('is-running');
     } else {
-      trainLabel.textContent = '开始训练';
+      trainLabel.textContent = t('train.start');
       trainIcon.innerHTML = icons.play;
       trainBtn.classList.remove('is-running');
     }
@@ -623,8 +626,10 @@ export function initNNLab() {
     updateButtons();
   }
 
-  function setInsight(text) {
-    insightText.textContent = text;
+  function setInsight(key, vars) {
+    insightKey = key;
+    insightVars = vars || null;
+    insightText.textContent = t(key, insightVars);
   }
 
   function refreshAll() {
@@ -643,14 +648,14 @@ export function initNNLab() {
     state.hover = -1;
     state.started = false;
     tooltip.hidden = true;
-    hoverInfo.textContent = '把鼠标移到图上的数据点，看看模型对它的判断和网络里的信号。';
+    hoverInfo.textContent = t('train.hoverHint');
     if (newData || !state.data.length) resetData();
     buildNet();
     const ev = state.net.evaluate(state.data);
     state.loss = ev.loss;
     state.acc = ev.acc;
     state.losses = [ev.loss];
-    setInsight(insightTextForIdle());
+    setInsight('train.insightIdle');
     refreshAll();
   }
 
@@ -670,17 +675,15 @@ export function initNNLab() {
     updateHUD();
     const accPct = (state.acc * 100).toFixed(1);
     if (state.acc >= 0.98) {
-      setInsight(
-        `训练完成：第 ${state.epoch} 轮，loss 降到 ${state.loss.toFixed(3)}，训练集准确率 ${accPct}%。背景里的橙青分界线已经贴合数据分布——这条弯弯的边界不是人画的，而是 ${state.net.paramCount()} 个权重一起调整出来的。`
-      );
+      setInsight('train.insightDoneHigh', {
+        epoch: state.epoch, loss: state.loss.toFixed(3), acc: accPct, params: state.net.paramCount(),
+      });
     } else if (state.acc >= 0.85) {
-      setInsight(
-        `训练到第 ${state.epoch} 轮：准确率 ${accPct}%，loss 为 ${state.loss.toFixed(3)}。它抓到了大体规律，但还有几个点落在边界另一侧。试试增加神经元、加一层，或者调一调学习率。`
-      );
+      setInsight('train.insightDoneMid', {
+        epoch: state.epoch, acc: accPct, loss: state.loss.toFixed(3),
+      });
     } else {
-      setInsight(
-        `训练到第 ${state.epoch} 轮，准确率停在 ${accPct}%。这个网络可能“容量不够”或学习率不合适：边界太简单，或者步子没踩对。换更大的隐藏层、加一层，或调整学习率再试一次。`
-      );
+      setInsight('train.insightDoneLow', { epoch: state.epoch, acc: accPct });
     }
   }
 
@@ -703,9 +706,7 @@ export function initNNLab() {
     drawNetwork();
     updateHUD();
     if (state.epoch % 3 === 0 || checkDone()) {
-      setInsight(
-        `正在训练：第 ${state.epoch} 轮。每一轮，网络都先算出预测与答案的差距（loss），再沿着让 loss 变小的方向，把 ${state.net.paramCount()} 个权重各挪一小步。看，背景的分界线正在慢慢弯曲。`
-      );
+      setInsight('train.insightRunning', { epoch: state.epoch, params: state.net.paramCount() });
     }
 
     if (checkDone()) {
@@ -732,7 +733,7 @@ export function initNNLab() {
     state.running = false;
     cancelAnimationFrame(state.raf);
     updateButtons();
-    setInsight(`已暂停在第 ${state.epoch} 轮。可以调整学习率后继续，或者点「单步 +1 轮」慢慢观察边界是怎么被“掰”过去的。`);
+    setInsight('train.insightPaused', { epoch: state.epoch });
   }
 
   trainBtn.addEventListener('click', () => {
@@ -749,9 +750,9 @@ export function initNNLab() {
     if (checkDone()) {
       finish();
     } else {
-      setInsight(
-        `单步前进到第 ${state.epoch} 轮：loss = ${state.loss.toFixed(3)}，准确率 ${(state.acc * 100).toFixed(1)}%。再点几次，或者按「继续训练」让它多跑一会儿。`
-      );
+      setInsight('train.insightStep', {
+        epoch: state.epoch, loss: state.loss.toFixed(3), acc: (state.acc * 100).toFixed(1),
+      });
     }
   });
 
@@ -809,22 +810,29 @@ export function initNNLab() {
     state.hover = index;
     if (index < 0) {
       tooltip.hidden = true;
-      hoverInfo.textContent = '把鼠标移到图上的数据点，看看模型对它的判断和网络里的信号。';
+      hoverInfo.textContent = t('train.hoverHint');
     } else {
       const p = state.data[index];
       const probA = state.net.predict([p.x, p.y]);
       const predA = probA >= 0.5;
       const conf = predA ? probA : 1 - probA;
-      const trueLabel = p.label === 1 ? 'A 类（橙）' : 'B 类（青）';
-      const predLabel = predA ? 'A 类（橙）' : 'B 类（青）';
+      const trueLabel = t(p.label === 1 ? 'train.hoverClassA' : 'train.hoverClassB');
+      const predLabel = t(predA ? 'train.hoverClassA' : 'train.hoverClassB');
       const ok = (predA ? 1 : 0) === p.label;
-      tooltip.innerHTML = `真实：<b>${trueLabel}</b> · 模型：${predLabel} ${(conf * 100).toFixed(1)}%${ok ? '' : ' ✕ 分错了'}`;
+      tooltip.innerHTML = t('train.tooltipHtml', {
+        trueLabel,
+        predLabel,
+        conf: (conf * 100).toFixed(1),
+        wrong: ok ? '' : t('train.hoverWrong'),
+      });
       tooltip.classList.toggle('is-below', toPxY(p.y) < 130);
       const leftPct = clamp((toPxX(p.x) / W) * 100, 23, 77);
       tooltip.style.left = leftPct + '%';
       tooltip.style.top = (toPxY(p.y) / H) * 100 + '%';
       tooltip.hidden = false;
-      hoverInfo.textContent = `这个点真实属于「${trueLabel}」，模型预测「${predLabel}」的把握是 ${(conf * 100).toFixed(1)}%。下方网络里，节点颜色越深表示激活越强：信号从 x₁、x₂ 进入，一层层传到输出 P(橙)。`;
+      hoverInfo.textContent = t('train.hoverInfoHtml', {
+        trueLabel, predLabel, conf: (conf * 100).toFixed(1),
+      });
     }
     drawDecisionBoundary();
     drawNetwork();
@@ -842,6 +850,17 @@ export function initNNLab() {
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(drawNetwork, 150);
+  });
+
+  window.addEventListener('img-cls-lab:lang', () => {
+    const idx = state.hover;
+    state.hover = -1;
+    if (idx >= 0) updateHover(idx);
+    else hoverInfo.textContent = t('train.hoverHint');
+    setInsight(insightKey, insightVars);
+    if (state.net) paramChip.textContent = t('train.paramCount', { n: state.net.paramCount() });
+    updateHUD();
+    drawNetwork();
   });
 
   /* ---------- 初始化 ---------- */

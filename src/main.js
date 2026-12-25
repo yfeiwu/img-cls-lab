@@ -1,4 +1,5 @@
 import { $, $$ } from './utils.js';
+import { initI18n, t } from './i18n.js';
 import { initClassifier } from './classifier.js';
 import { initConvLab } from './conv.js';
 import { initNNLab } from './nn.js';
@@ -78,6 +79,7 @@ function initCompare() {
 
 /* ---------- 3. 启动各个互动模块 ---------- */
 function boot() {
+  initI18n();
   initChrome();
   initCompare();
 
@@ -85,13 +87,13 @@ function boot() {
   try {
     classifierApi = initClassifier();
   } catch (err) {
-    console.error('[识相] 识别演示初始化失败：', err);
+    console.error(t('dyn.consoleErrPrefix'), 'classifier init failed:', err);
   }
 
   try {
     initConvLab();
   } catch (err) {
-    console.error('[识相] 卷积实验室初始化失败：', err);
+    console.error(t('dyn.consoleErrPrefix'), 'conv lab init failed:', err);
   }
 
   const convCycleBtn = $('#convCycleBtn');
@@ -102,13 +104,13 @@ function boot() {
   try {
     initNNLab();
   } catch (err) {
-    console.error('[识相] 训练场初始化失败：', err);
+    console.error(t('dyn.consoleErrPrefix'), 'NN lab init failed:', err);
   }
 
   try {
     initQuiz();
   } catch (err) {
-    console.error('[识相] 小测初始化失败：', err);
+    console.error(t('dyn.consoleErrPrefix'), 'quiz init failed:', err);
   }
 }
 

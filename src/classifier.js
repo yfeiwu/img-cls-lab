@@ -1,6 +1,7 @@
 import { IMAGENET_ZH } from './data/imagenet-zh.js';
 import { IMAGENET_EN } from './data/imagenet-en.js';
 import { $, $$, softmax, formatPct, toast, loadImage } from './utils.js';
+import { t, getLang } from './i18n.js';
 
 const MODEL_URL = 'model/model.json';
 const INPUT_SIZE = 224;
@@ -8,28 +9,28 @@ const SOURCE_SIZE = 420;
 const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 52;
 
 const SAMPLES = [
-  { id: 'cat', name: '猫', file: 'samples/cat.jpg' },
-  { id: 'dog', name: '小狗', file: 'samples/dog.jpg' },
-  { id: 'panda', name: '熊猫', file: 'samples/panda.jpg' },
-  { id: 'coffee', name: '咖啡', file: 'samples/coffee.jpg' },
-  { id: 'pizza', name: '披萨', file: 'samples/pizza.jpg' },
-  { id: 'strawberry', name: '草莓', file: 'samples/strawberry.jpg' },
-  { id: 'car', name: '跑车', file: 'samples/car.jpg' },
-  { id: 'guitar', name: '吉他', file: 'samples/guitar.jpg' },
+  { id: 'cat', nameKey: 'dyn.sampleCat', file: 'samples/cat.jpg' },
+  { id: 'dog', nameKey: 'dyn.sampleDog', file: 'samples/dog.jpg' },
+  { id: 'panda', nameKey: 'dyn.samplePanda', file: 'samples/panda.jpg' },
+  { id: 'coffee', nameKey: 'dyn.sampleCoffee', file: 'samples/coffee.jpg' },
+  { id: 'pizza', nameKey: 'dyn.samplePizza', file: 'samples/pizza.jpg' },
+  { id: 'strawberry', nameKey: 'dyn.sampleStrawberry', file: 'samples/strawberry.jpg' },
+  { id: 'car', nameKey: 'dyn.sampleCar', file: 'samples/car.jpg' },
+  { id: 'guitar', nameKey: 'dyn.sampleGuitar', file: 'samples/guitar.jpg' },
 ];
 
 const MODES = {
   normal: {
-    desc: '模型看到完整的 224 × 224 彩色图。换一种处理方式，再让它猜一次。',
+    descKey: 'dyn.modeDescNormal',
   },
   pixel: {
-    desc: '先缩到 32 × 32，再放大回 224 × 224。细节被抹掉，模型只能靠大致轮廓和色块来判断。',
+    descKey: 'dyn.modeDescPixel',
   },
   gray: {
-    desc: '去掉颜色，只保留明暗。对依赖花色、材质或颜色区分的类别来说，线索变少了。',
+    descKey: 'dyn.modeDescGray',
   },
   blur: {
-    desc: '对图像做高斯模糊，边缘和纹理变软。看看模型是会抓大放小，还是被模糊带偏。',
+    descKey: 'dyn.modeDescBlur',
   },
 };
 
@@ -96,14 +97,21 @@ export function initClassifier() {
   let baseline = null; // { key, prob, zh }
   let runToken = 0;
   let initialised = false;
+  let modelStatusKey = 'dyn.modelLoading';
+  let modelStatusShortKey = 'dyn.modelLoadingShort';
+  let lastTop5 = null;
+  let lastMode = 'normal';
+  let lastErrorKey = null;
 
   /* ---------- status ---------- */
-  function setModelStatus(state, text, shortText) {
+  function setModelStatus(state, textKey, shortKey) {
     modelState = state;
+    modelStatusKey = textKey;
+    modelStatusShortKey = shortKey || textKey;
     modelBadge.dataset.state = state;
-    modelStatusText.textContent = text;
+    modelStatusText.textContent = t(textKey);
     navModelPill.dataset.state = state;
-    navModelText.textContent = shortText || text;
+    navModelText.textContent = t(modelStatusShortKey);
   }
 
   function showState(name) {
@@ -186,7 +194,7 @@ export function initClassifier() {
     if (modelState === 'ready' && tfModel) return tfModel;
     if (modelPromise) return modelPromise;
 
-    setModelStatus('loading', '正在加载模型…', '模型加载中…');
+    setModelStatus('loading', 'dyn.modelLoading', 'dyn.modelLoadingShort');
     modelPromise = (async () => {
       const mod = await import('@tensorflow/tfjs');
       tf = mod;
@@ -194,7 +202,7 @@ export function initClassifier() {
         await tf.setBackend('webgl');
         await tf.ready();
       } catch (err) {
-        console.warn('[识相] WebGL 不可用，改用 CPU 后端', err);
+        console.warn(t('dyn.consoleErrPrefix'), 'WebGL unavailable, falling back to CPU', err);
         await tf.setBackend('cpu');
         await tf.ready();
       }
@@ -208,7 +216,7 @@ export function initClassifier() {
       out.dispose();
       warm.dispose();
 
-      setModelStatus('ready', '模型已就绪 · 本地运行', '模型已就绪');
+      setModelStatus('ready', 'dyn.modelReady', 'nav.modelReady');
       return tfModel;
     })();
 
@@ -217,7 +225,7 @@ export function initClassifier() {
     } catch (err) {
       modelState = 'error';
       modelPromise = null;
-      setModelStatus('error', '模型加载失败', '模型加载失败');
+      setModelStatus('error', 'dyn.modelFailed', 'nav.modelError');
       throw err;
     }
   }
@@ -227,7 +235,7 @@ export function initClassifier() {
       return await fn();
     } catch (err) {
       if (tf && tf.getBackend() !== 'cpu') {
-        console.warn('[识相] 推理出错，切换 CPU 后端重试', err);
+        console.warn(t('dyn.consoleErrPrefix'), 'Inference error, retrying on CPU', err);
         try {
           await tf.setBackend('cpu');
           return await fn();
@@ -279,7 +287,7 @@ export function initClassifier() {
       fmEnabled = false;
       if (!fmWarned) {
         fmWarned = true;
-        console.warn('[识相] 当前环境无法提取中间层特征图，已隐藏该模块', err);
+        console.warn(t('dyn.consoleErrPrefix'), 'Feature maps unavailable in this environment', err);
       }
       return null;
     }
@@ -377,8 +385,8 @@ export function initClassifier() {
     return pairs.slice(0, k).map((idx) => ({
       index: idx,
       prob: probs[idx],
-      zh: IMAGENET_ZH[idx] || `类别 ${idx}`,
-      en: IMAGENET_EN[idx] || `class ${idx}`,
+      zh: IMAGENET_ZH[idx] || t('dyn.classFallback', { n: idx }),
+      en: IMAGENET_EN[idx] || t('dyn.classFallback', { n: idx }),
     }));
   }
 
@@ -387,31 +395,36 @@ export function initClassifier() {
     const top = top5[0];
     const pct = top.prob * 100;
 
-    top1Zh.textContent = top.zh;
-    top1En.textContent = top.en;
+    const isEn = getLang() === 'en';
+    const primary = isEn ? top.en : top.zh;
+    const secondary = isEn ? top.zh : top.en;
+    top1Zh.textContent = primary;
+    top1En.textContent = secondary;
     top1Prob.textContent = pct >= 10 ? Math.round(pct).toString() : pct.toFixed(1);
     gaugeCircle.style.strokeDashoffset = String(GAUGE_CIRCUMFERENCE * (1 - Math.min(1, Math.max(0, top.prob))));
     gaugeCircle.style.stroke = top.prob >= 0.6 ? 'var(--orange)' : top.prob >= 0.35 ? '#F4C55B' : '#7FA7E8';
 
     if (top.prob >= 0.7) {
-      confNote.textContent = `模型对「${top.zh}」相当笃定。但请记住：置信度高不等于一定正确，它只是对当前这张图的相对把握。`;
+      confNote.textContent = t('dyn.confHigh', { name: primary });
     } else if (top.prob >= 0.4) {
-      confNote.textContent = `模型比较倾向「${top.zh}」，同时也给别的类别留了一些可能。继续看看下面的 Top-5。`;
+      confNote.textContent = t('dyn.confMid', { name: primary });
     } else {
-      confNote.textContent = `模型有点犹豫。输入模糊、主体太小，或者答案不在 1000 个类别里时，常出现这种情况。`;
+      confNote.textContent = t('dyn.confLow');
     }
 
     probList.innerHTML = top5
       .map((item, i) => {
         const pctText = formatPct(item.prob);
         const bar = BAR_COLORS[i] || BAR_COLORS[4];
+        const p1 = isEn ? item.en : item.zh;
+        const p2 = isEn ? item.zh : item.en;
         return `
           <li class="prob-row${i === 0 ? ' is-top' : ''}">
             <span class="prob-rank">${String(i + 1).padStart(2, '0')}</span>
             <div class="prob-main">
               <div class="prob-names">
-                <span class="prob-zh">${item.zh}</span>
-                <span class="prob-en">${item.en}</span>
+                <span class="prob-zh">${p1}</span>
+                <span class="prob-en">${p2}</span>
               </div>
               <div class="prob-track"><div class="prob-fill" style="--bar:${bar}"></div></div>
             </div>
@@ -436,7 +449,7 @@ export function initClassifier() {
 
   function updateModeDelta(top5, mode) {
     if (mode === 'normal') {
-      if (current) baseline = { key: current.key, prob: top5[0].prob, zh: top5[0].zh };
+      if (current) baseline = { key: current.key, prob: top5[0].prob, index: top5[0].index, zh: top5[0].zh, en: top5[0].en };
       modeDelta.hidden = true;
       return;
     }
@@ -445,22 +458,32 @@ export function initClassifier() {
       return;
     }
     const diff = (top5[0].prob - baseline.prob) * 100;
-    let trend;
-    if (Math.abs(diff) < 0.05) trend = '几乎不变';
-    else trend = `${diff > 0 ? '上升' : '下降'} <b>${Math.abs(diff).toFixed(1)}</b> 个百分点`;
-    const changed = baseline.zh !== top5[0].zh;
+    const isEn = getLang() === 'en';
+    const trend = Math.abs(diff) < 0.05
+      ? t('dyn.deltaNoChange')
+      : t(diff > 0 ? 'dyn.deltaUp' : 'dyn.deltaDown', { diff: Math.abs(diff).toFixed(1) });
+    const changed = baseline.index !== top5[0].index;
     const tail = changed
-      ? `，答案从「${baseline.zh}」变成了「${top5[0].zh}」`
-      : '，答案没变';
-    modeDelta.innerHTML = `和「原图」相比：Top-1 置信度从 <b>${(baseline.prob * 100).toFixed(1)}%</b> 变为 <b>${(top5[0].prob * 100).toFixed(1)}%</b>（${trend}）${tail}。`;
+      ? t('dyn.deltaChanged', {
+          from: isEn ? baseline.en : baseline.zh,
+          to: isEn ? top5[0].en : top5[0].zh,
+        })
+      : t('dyn.deltaSame');
+    modeDelta.innerHTML = t('dyn.deltaHtml', {
+      fromProb: (baseline.prob * 100).toFixed(1) + '%',
+      toProb: (top5[0].prob * 100).toFixed(1) + '%',
+      trend,
+      tail,
+    });
     modeDelta.hidden = false;
   }
 
   function updateHeroCard(top5) {
     if (!top5 || !top5.length) return;
-    heroTopZh.textContent = top5[0].zh;
+    const isEn = getLang() === 'en';
+    heroTopZh.textContent = isEn ? top5[0].en : top5[0].zh;
     heroTopProb.textContent = Math.round(top5[0].prob * 100) + '%';
-    heroTopEn.textContent = top5[0].en;
+    heroTopEn.textContent = isEn ? top5[0].zh : top5[0].en;
     top5.slice(0, 3).forEach((item, i) => {
       if (heroBars[i]) heroBars[i].style.width = Math.max(2, Math.min(100, item.prob * 100)).toFixed(1) + '%';
     });
@@ -474,7 +497,7 @@ export function initClassifier() {
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
-    modeDesc.textContent = MODES[mode].desc;
+    modeDesc.textContent = t(MODES[mode].descKey);
     if (!silent && current) analyze();
   }
 
@@ -487,11 +510,11 @@ export function initClassifier() {
     dropzone.classList.add('is-scanning');
     showState('loading');
     if (modelState === 'ready') {
-      loadingTitle.textContent = '模型正在读图…';
-      loadingSub.textContent = '正在做一次前向传播：224 × 224 × 3 的输入，算出 1000 个类别的分数。';
+      loadingTitle.textContent = t('dyn.inferTitle');
+      loadingSub.textContent = t('dyn.inferSub');
     } else {
-      loadingTitle.textContent = '正在加载 MobileNetV2 模型…';
-      loadingSub.textContent = '首次打开需要读取约 14 MB 的本地模型文件，通常只需几秒。';
+      loadingTitle.textContent = t('dyn.loadingTitle');
+      loadingSub.textContent = t('dyn.loadingSub');
     }
 
     try {
@@ -508,7 +531,9 @@ export function initClassifier() {
         const probs = await predictProbs(input);
         if (token !== runToken) return;
         // 先呈现分类结果，再提取中间层特征图：不让特征图渲染拖慢主结果的显示
-        renderResult(topKFromProbs(probs, 5), mode);
+        lastTop5 = topKFromProbs(probs, 5);
+        lastMode = mode;
+        renderResult(lastTop5, mode);
         stages = await computeFeatureMaps(input);
       } finally {
         input.dispose();
@@ -519,11 +544,9 @@ export function initClassifier() {
       else featureMapsEl.hidden = true;
     } catch (err) {
       if (token !== runToken) return;
-      console.error('[识相] 识别失败：', err);
-      errorText.textContent =
-        modelState === 'error'
-          ? '模型文件没能加载成功。请确认本地服务正常后刷新页面重试；如果正在使用预览，请稍等片刻再点一次。'
-          : '这张图片可能已损坏或格式不受支持。换一张 JPG / PNG 图片再试，或刷新页面重试。';
+      console.error(t('dyn.consoleErrPrefix'), 'Recognition failed:', err);
+      lastErrorKey = modelState === 'error' ? 'dyn.errModel' : 'dyn.errImage';
+      errorText.textContent = t(lastErrorKey);
       showState('error');
       featureMapsEl.hidden = true;
     } finally {
@@ -531,13 +554,35 @@ export function initClassifier() {
     }
   }
 
-  function attachCurrent(next, { meta, tag, convName, sampleId = null }) {
+  function resolveVars(vars) {
+    if (!vars) return undefined;
+    const out = { ...vars };
+    if (out.nameKey) out.name = t(out.nameKey);
+    return out;
+  }
+
+  function syncConvSource() {
+    if (!current) return;
+    window.dispatchEvent(
+      new CustomEvent('img-cls-lab:image', {
+        detail: {
+          canvas: current.sourceCanvas,
+          name: current.convNameKey ? t(current.convNameKey, resolveVars(current.convNameVars)) : '',
+          nameKey: current.convNameKey || null,
+          nameVars: resolveVars(current.convNameVars) || null,
+        },
+      })
+    );
+  }
+
+  function attachCurrent(next, { sampleId = null, metaKey, metaVars, tagKey, tagVars, convNameKey, convNameVars }) {
     // 清理上一张上传图的 object URL
     if (current && current.previewUrl && current.previewUrl.startsWith('blob:')) {
       URL.revokeObjectURL(current.previewUrl);
     }
-    current = { ...next, sampleId };
+    current = { ...next, sampleId, metaKey, metaVars, tagKey, tagVars, convNameKey, convNameVars };
     baseline = null;
+    lastTop5 = null;
     modeDelta.hidden = true;
 
     if (next.previewUrl) {
@@ -545,30 +590,32 @@ export function initClassifier() {
       sourcePreview.hidden = false;
       dropPlaceholder.hidden = true;
     }
-    stageTag.textContent = tag;
-    inputMeta.textContent = meta;
+    stageTag.textContent = t(tagKey, resolveVars(tagVars));
+    inputMeta.textContent = t(metaKey, metaVars);
 
     $$('.sample-btn', sampleStrip).forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.id === sampleId);
-      btn.setAttribute('aria-pressed', btn.dataset.id === sampleId ? 'true' : 'false');
+      const active = btn.dataset.id === sampleId;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
 
-    window.dispatchEvent(
-      new CustomEvent('img-cls-lab:image', {
-        detail: { canvas: next.sourceCanvas, name: convName },
-      })
-    );
+    syncConvSource();
   }
 
   /* ---------- sample images ---------- */
   function buildSampleStrip() {
-    sampleStrip.innerHTML = SAMPLES.map(
-      (s) =>
-        `<button type="button" class="sample-btn" data-id="${s.id}" aria-pressed="false" title="试试示例：${s.name}">
-          <img src="${s.file}" alt="${s.name}" loading="lazy" width="96" height="96" />
-          <span>${s.name}</span>
-        </button>`
-    ).join('');
+    sampleStrip.innerHTML = SAMPLES.map((s) => {
+      const name = t(s.nameKey);
+      return `<button type="button" class="sample-btn" data-id="${s.id}" aria-pressed="false" title="${t('dyn.sampleTitle', { name })}">
+          <img src="${s.file}" alt="${t('dyn.sampleAlt', { name })}" loading="lazy" width="96" height="96" />
+          <span>${name}</span>
+        </button>`;
+    }).join('');
+    $$('.sample-btn', sampleStrip).forEach((btn) => {
+      const active = btn.dataset.id === (current && current.sampleId);
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
     sampleStrip.addEventListener('click', (e) => {
       const btn = e.target.closest('.sample-btn');
       if (!btn) return;
@@ -589,27 +636,32 @@ export function initClassifier() {
     dropzone.classList.add('is-scanning');
     try {
       const img = await loadImage(sample.file);
-      const sourceCanvas = buildSquareSource(img, img.naturalWidth, img.naturalHeight, sample.name);
+      const sampleName = t(sample.nameKey);
+      const sourceCanvas = buildSquareSource(img, img.naturalWidth, img.naturalHeight, sampleName);
       attachCurrent(
         {
           key: 'sample:' + sample.id,
-          label: `示例「${sample.name}」`,
-          shortName: sample.name,
+          label: t('conv.syncSample', { name: sampleName }),
+          shortName: sampleName,
           sourceCanvas,
           previewUrl: sample.file,
           isUpload: false,
         },
         {
-          meta: `${img.naturalWidth} × ${img.naturalHeight} · 离线示例`,
-          tag: `示例 · ${sample.name}`,
-          convName: `示例「${sample.name}」`,
+          metaKey: 'dyn.sampleMeta',
+          metaVars: { w: img.naturalWidth, h: img.naturalHeight },
+          tagKey: 'dyn.sampleTag',
+          tagVars: { nameKey: sample.nameKey },
+          convNameKey: 'conv.syncSample',
+          convNameVars: { nameKey: sample.nameKey },
           sampleId: sample.id,
         }
       );
       await analyze();
     } catch (err) {
-      console.error('[识相] 示例图加载失败：', err);
-      errorText.textContent = '示例图片没有加载成功，请刷新页面重试，或直接上传一张本地图片。';
+      console.error(t('dyn.consoleErrPrefix'), 'Sample image load failed:', err);
+      lastErrorKey = 'dyn.errSample';
+      errorText.textContent = t(lastErrorKey);
       showState('error');
       dropzone.classList.remove('is-scanning');
     }
@@ -630,11 +682,11 @@ export function initClassifier() {
     if (!file) return;
     const looksLikeImage = file.type ? file.type.startsWith('image/') : /\.(jpe?g|png|webp|gif|bmp|avif|svg)$/i.test(file.name || '');
     if (!looksLikeImage) {
-      toast('这看起来不是图片文件，请选择 JPG、PNG 或 WebP 图片。');
+      toast(t('dyn.toastNotImage'));
       return;
     }
     if (file.size > 25 * 1024 * 1024) {
-      toast('图片有点大（超过 25 MB），换一张小一点的吧。');
+      toast(t('dyn.toastTooLarge'));
       return;
     }
 
@@ -662,7 +714,7 @@ export function initClassifier() {
       if (!width || !height) throw new Error('图片尺寸无效');
     } catch (err) {
       URL.revokeObjectURL(url);
-      toast('没能读懂这张图片，换一张 JPG 或 PNG 试试。');
+      toast(t('dyn.toastUnreadable'));
       return;
     }
 
@@ -670,19 +722,21 @@ export function initClassifier() {
     if (drawable && typeof drawable.close === 'function') drawable.close();
 
     setMode('normal', { silent: true });
+    const uploadLabel = t('dyn.uploadLabel');
     attachCurrent(
       {
         key: 'upload:' + Date.now(),
-        label: '上传的图片',
-        shortName: '上传的图片',
+        label: uploadLabel,
+        shortName: uploadLabel,
         sourceCanvas,
         previewUrl: url,
         isUpload: true,
       },
       {
-        meta: `${width} × ${height} · 本地图片`,
-        tag: '我的图片',
-        convName: '你上传的图片',
+        metaKey: 'dyn.uploadMeta',
+        metaVars: { w: width, h: height },
+        tagKey: 'dyn.uploadTag',
+        convNameKey: 'conv.syncUpload',
         sampleId: null,
       }
     );
@@ -740,7 +794,7 @@ export function initClassifier() {
     const show = pixelGrid.hidden;
     pixelGrid.hidden = !show;
     gridToggle.setAttribute('aria-pressed', show ? 'true' : 'false');
-    gridToggle.textContent = show ? '隐藏网格' : '像素网格';
+    gridToggle.textContent = show ? t('demo.gridOn') : t('demo.gridOff');
   });
 
   modeControl.addEventListener('click', (e) => {
@@ -758,7 +812,7 @@ export function initClassifier() {
   });
 
   // 初始状态
-  setModelStatus('loading', '正在准备模型…', '模型加载中…');
+  setModelStatus('loading', 'dyn.modelLoading', 'dyn.modelLoadingShort');
   buildSampleStrip();
   setMode('normal', { silent: true });
   showState('loading');
@@ -774,6 +828,24 @@ export function initClassifier() {
   } else {
     setTimeout(start, 120);
   }
+
+  window.addEventListener('img-cls-lab:lang', () => {
+    setModelStatus(modelState, modelStatusKey, modelStatusShortKey);
+    modeDesc.textContent = t(MODES[currentMode].descKey);
+    gridToggle.textContent = pixelGrid.hidden ? t('demo.gridOff') : t('demo.gridOn');
+    buildSampleStrip();
+    if (current) {
+      stageTag.textContent = t(current.tagKey, resolveVars(current.tagVars));
+      inputMeta.textContent = t(current.metaKey, current.metaVars);
+      syncConvSource();
+    }
+    if (lastTop5 && !resultLive.hidden) renderResult(lastTop5, lastMode);
+    if (!resultError.hidden && lastErrorKey) errorText.textContent = t(lastErrorKey);
+    if (!resultLoading.hidden) {
+      loadingTitle.textContent = t(modelState === 'ready' ? 'dyn.inferTitle' : 'dyn.loadingTitle');
+      loadingSub.textContent = t(modelState === 'ready' ? 'dyn.inferSub' : 'dyn.loadingSub');
+    }
+  });
 
   return {
     upload: openFilePicker,

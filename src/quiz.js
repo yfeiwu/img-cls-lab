@@ -1,42 +1,34 @@
 import { $, $$ } from './utils.js';
+import { t } from './i18n.js';
 
 const QUESTIONS = [
   {
-    tag: '演示回顾',
-    q: '图像分类模型最终输出的是什么？',
-    options: ['图片里每个物体的位置框', '一段对图片的详细描述', '每个候选类别的概率', '一张更清晰的图片'],
+    tagKey: 'quiz.q1Tag',
+    qKey: 'quiz.q1',
+    optKeys: ['quiz.q1o1', 'quiz.q1o2', 'quiz.q1o3', 'quiz.q1o4'],
     answer: 2,
-    explain:
-      '分类回答的是“这张图是什么”。模型通常输出每个类别的概率，加起来等于 100%（或 1）。位置框属于目标检测，文字描述更接近图像描述任务。',
+    explainKey: 'quiz.q1Explain',
   },
   {
-    tag: '核心概念',
-    q: '与传统机器学习相比，深度学习在图像任务上最大的不同是什么？',
-    options: ['不需要任何训练数据', '特征由网络自动逐层学习', '只能处理黑白图片', '不需要计算，靠人写规则'],
+    tagKey: 'quiz.q2Tag',
+    qKey: 'quiz.q2',
+    optKeys: ['quiz.q2o1', 'quiz.q2o2', 'quiz.q2o3', 'quiz.q2o4'],
     answer: 1,
-    explain:
-      '传统方法常靠人设计 HOG、颜色直方图等特征；深度学习把特征提取和分类器放进同一个网络，用数据一起训练，特征由网络逐层自动学出来。',
+    explainKey: 'quiz.q2Explain',
   },
   {
-    tag: '卷积实验室',
-    q: '一个 3 × 3 的卷积核在图上滑动时，它一次“看”多大范围？',
-    options: ['整张图', '只有一个像素', '3 × 3 的局部区域', '1000 个类别'],
+    tagKey: 'quiz.q3Tag',
+    qKey: 'quiz.q3',
+    optKeys: ['quiz.q3o1', 'quiz.q3o2', 'quiz.q3o3', 'quiz.q3o4'],
     answer: 2,
-    explain:
-      '卷积核每次只和一个 3 × 3 的小邻域做乘加。局部连接 + 权值共享让它能高效地扫描全图，发现边缘、纹理等局部模式，再靠多层堆叠拼出更大的结构。',
+    explainKey: 'quiz.q3Explain',
   },
   {
-    tag: '演示回顾',
-    q: '模型对一张图给出“猫 96%”，这说明什么？',
-    options: [
-      '一定是猫，不可能错',
-      '模型在 1000 个类别中最倾向于猫，但仍可能出错',
-      '图里有 96 只猫',
-      '模型已经超过了人类识别能力',
-    ],
+    tagKey: 'quiz.q4Tag',
+    qKey: 'quiz.q4',
+    optKeys: ['quiz.q4o1', 'quiz.q4o2', 'quiz.q4o3', 'quiz.q4o4'],
     answer: 1,
-    explain:
-      '置信度是模型对自己的把握，不是正确率保证。训练数据里没见过的场景、严重模糊的图片，或者不在 1000 类里的物体，都可能让模型“很自信地答错”。',
+    explainKey: 'quiz.q4Explain',
   },
 ];
 
@@ -72,21 +64,43 @@ export function initQuiz() {
     }
     resultScore.textContent = String(correct);
     if (correct === 4) {
-      resultTitle.textContent = '满分！你已经抓住了图像分类的核心直觉';
-      resultText.textContent = '你能分清「领域、方法、任务」和模型输出的含义，也理解了卷积与置信度。现在再回去玩一遍演示和训练场，看到的东西会不一样。';
+      resultTitle.textContent = t('quiz.perfectTitle');
+      resultText.textContent = t('quiz.perfectText');
     } else if (correct === 3) {
-      resultTitle.textContent = '很不错，只差一个小细节';
-      resultText.textContent = '你已经理解了大框架。看看错题下面的解释，再回到对应小节看一眼，就补齐了。';
+      resultTitle.textContent = t('quiz.goodTitle');
+      resultText.textContent = t('quiz.goodText');
     } else {
-      resultTitle.textContent = '别急，这正是初学者的正常起点';
-      resultText.textContent = '图像分类涉及好几个容易混淆的概念。把上面的演示、卷积实验室和训练场再玩一遍，然后回来重测，你会有明显不同的感觉。';
+      resultTitle.textContent = t('quiz.startTitle');
+      resultText.textContent = t('quiz.startText');
     }
     resultEl.hidden = false;
   }
 
-  function render() {
+  function revealAnswer(card, question, chosen) {
+    const isCorrect = chosen === question.answer;
+    $$('.quiz-opt', card).forEach((b, oi) => {
+      b.disabled = true;
+      const mark = $('.opt-mark', b);
+      if (oi === question.answer) {
+        b.classList.add('is-correct');
+        mark.textContent = '✓';
+      } else if (oi === chosen) {
+        b.classList.add('is-wrong');
+        mark.textContent = '✕';
+      } else {
+        b.classList.add('is-dim');
+      }
+    });
+    card.classList.add(isCorrect ? 'is-correct' : 'is-wrong');
+    const explain = document.createElement('div');
+    explain.className = 'quiz-explain';
+    explain.innerHTML = `<b>${t(isCorrect ? 'quiz.correctPrefix' : 'quiz.wrongPrefix')}</b>${t(question.explainKey)}`;
+    card.appendChild(explain);
+  }
+
+  function render({ reset = false } = {}) {
+    if (reset) answers = new Array(QUESTIONS.length).fill(null);
     grid.innerHTML = '';
-    answers = new Array(QUESTIONS.length).fill(null);
     QUESTIONS.forEach((question, qi) => {
       const card = document.createElement('article');
       card.className = 'quiz-card';
@@ -94,16 +108,16 @@ export function initQuiz() {
       card.innerHTML = `
         <div class="quiz-num">
           <span>QUESTION ${String(qi + 1).padStart(2, '0')}</span>
-          <span class="quiz-tag">${question.tag}</span>
+          <span class="quiz-tag">${t(question.tagKey)}</span>
         </div>
-        <h3 class="quiz-q">${question.q}</h3>
+        <h3 class="quiz-q">${t(question.qKey)}</h3>
         <div class="quiz-options">
-          ${question.options
+          ${question.optKeys
             .map(
-              (opt, oi) => `
+              (optKey, oi) => `
             <button type="button" class="quiz-opt" data-opt="${oi}">
               <span class="opt-key">${KEYS[oi]}</span>
-              <span class="opt-text">${opt}</span>
+              <span class="opt-text">${t(optKey)}</span>
               <span class="opt-mark" aria-hidden="true"></span>
             </button>`
             )
@@ -117,43 +131,27 @@ export function initQuiz() {
         const chosen = parseInt(btn.dataset.opt, 10);
         card.dataset.answered = '1';
         answers[qi] = chosen;
-        const isCorrect = chosen === question.answer;
-
-        $$('.quiz-opt', card).forEach((b, oi) => {
-          b.disabled = true;
-          const mark = $('.opt-mark', b);
-          if (oi === question.answer) {
-            b.classList.add('is-correct');
-            mark.textContent = '✓';
-          } else if (oi === chosen) {
-            b.classList.add('is-wrong');
-            mark.textContent = '✕';
-          } else {
-            b.classList.add('is-dim');
-          }
-        });
-
-        card.classList.add(isCorrect ? 'is-correct' : 'is-wrong');
-        const explain = document.createElement('div');
-        explain.className = 'quiz-explain';
-        explain.innerHTML = `<b>${isCorrect ? '答对了！' : '再想想：'}</b>${question.explain}`;
-        card.appendChild(explain);
-
+        revealAnswer(card, question, chosen);
         updateScore();
         showResult();
       });
 
+      if (answers[qi] !== null) {
+        card.dataset.answered = '1';
+        revealAnswer(card, question, answers[qi]);
+      }
       grid.appendChild(card);
     });
     updateScore();
-    resultEl.hidden = true;
+    showResult();
   }
 
-  resetBtn.addEventListener('click', render);
+  resetBtn.addEventListener('click', () => render({ reset: true }));
   againBtn.addEventListener('click', () => {
-    render();
+    render({ reset: true });
     grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
+  window.addEventListener('img-cls-lab:lang', () => render());
 
   render();
 }
