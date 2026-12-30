@@ -43,6 +43,24 @@ npm run preview    # 预览构建产物 http://127.0.0.1:4173
 | 05 小测 | 4 道选择题，作答即给出解释，统计得分并给出分档反馈 |
 | 术语表 | 8 条初学者常见术语的可折叠解释 |
 
+### 跨站联动 · AI 视觉三站
+
+本页与另外两个实验室同属「AI 视觉三站」，页面最上方的深色系列条可随时互相跳转：
+
+| 站点 | 实验室 | 回答的问题 |
+| --- | --- | --- |
+| [img-cls-lab](https://yfeiwu.github.io/img-cls-lab/) | 识相实验室（分类） | 它是什么 |
+| [obj-det-lab](https://yfeiwu.github.io/obj-det-lab/) | 识物实验室（检测） | 它在哪里 |
+| [seg-lab](https://yfeiwu.github.io/seg-lab/) | 像素实验室（分割） | 精确到像素 |
+
+结果区底部的「同一张图，换个实验室接着看」会把当前图片一起带到目标站，并用那一站的模型重新处理：
+
+- 示例图或已经存在于网址里的图片：通过 `?img=<绝对地址>&from=<来源站>` 传递，目标页 `fetch` 成 blob 后加载；
+- 本地上传的图片：压缩为长边 ≤ 1280 的 JPEG data URL，写入 `localStorage`（键 `vision-labs:handoff`，同一浏览器、同一域名下三站共享），目标页读取后立即删除——全程不经过服务器；
+- 当前语言用 `?lang=en` 随链接传递；到达后演示区上方会出现“这张图片来自 ×× 实验室”的横幅，可一键换回默认示例。
+
+实现集中在各仓库的 `src/labs.js`（系列条高亮、接力链接拼装、上传图交接、到达横幅），`index.html` 只增加顶部系列条、到达横幅与结果区的两个接力链接。
+
 ### 目录结构
 
 ```
@@ -51,6 +69,7 @@ index.html                    单页结构（含内联 SVG 图示与 data-i18n �
 src/
   i18n.js                     中英双语词典与运行时（localStorage 记忆、语言切换事件）
   main.js                     页面装饰、对比切换与各模块启动
+  labs.js                     跨站联动（系列条高亮、同图接力链接、上传图 localStorage 交接、到达横幅）
   classifier.js               模型加载、推理、特征图提取、结果渲染、示例切换、上传
   conv.js                     卷积实验室
   nn.js                       神经网络训练场（数据生成、MLP、训练循环、绘制）
@@ -136,6 +155,24 @@ To test subpath deployment locally, copy `dist/` into an `img-cls-lab/` subfolde
 | 05 Quiz | Four multiple-choice questions with instant explanations, score tracking and tiered feedback |
 | Glossary | Eight collapsible plain-language explanations of beginner terms |
 
+### Cross-lab bridge · AI Vision Labs
+
+This page is part of a three-lab computer-vision series; the dark strip at the very top links to the other two at any time:
+
+| Site | Lab | Question |
+| --- | --- | --- |
+| [img-cls-lab](https://yfeiwu.github.io/img-cls-lab/) | Image classification | What is it? |
+| [obj-det-lab](https://yfeiwu.github.io/obj-det-lab/) | Object detection | Where is it? |
+| [seg-lab](https://yfeiwu.github.io/seg-lab/) | Instance segmentation | Which pixels? |
+
+The "same image, another lab" links at the bottom of the result pane carry the current image across and re-run it with that lab's model:
+
+- Sample images, or images already reachable by URL, are passed as `?img=<absolute-url>&from=<lab>`; the target page fetches them as a blob before loading.
+- Locally uploaded images are compressed to a JPEG data URL (long side ≤ 1280) and written to `localStorage` (key `vision-labs:handoff`, shared by the three sites on the same origin); the target page consumes and removes it immediately — nothing is sent to a server.
+- The language follows via `?lang=en`; on arrival a banner above the demo names the source lab and offers a one-click reset to the default sample.
+
+The logic lives in each repo's `src/labs.js`; the page HTML only adds the top series strip, the arrival banner and the two bridge links.
+
 ### Project structure
 
 ```
@@ -144,6 +181,7 @@ index.html                    Single-page markup (inline SVG diagrams + data-i18
 src/
   i18n.js                     zh/en dictionaries and runtime (localStorage + language-change event)
   main.js                     Page chrome, comparison toggle, module bootstrap
+  labs.js                     Cross-lab bridge (series strip, same-image links, localStorage handoff, arrival banner)
   classifier.js               Model loading, inference, feature maps, results, samples, upload
   conv.js                     Convolution lab
   nn.js                       Neural network playground (dataset, MLP, training loop, rendering)

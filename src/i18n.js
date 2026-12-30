@@ -10,6 +10,27 @@ export const MESSAGES = {
     'nav.skip': '跳到识别演示',
     'nav.brandAria': '识相实验室 首页',
     'brand.name': '识相实验室',
+    /* labs · AI 视觉三站跨站联动 */
+    'labs.seriesAria': 'AI 视觉三站',
+    'labs.series': 'AI 视觉三站',
+    'labs.hint': '同一张图，三站接力',
+    'labs.clsShort': '分类',
+    'labs.clsNext': '它是什么',
+    'labs.clsName': '识相实验室',
+    'labs.detShort': '检测',
+    'labs.detNext': '它在哪里',
+    'labs.detName': '识物实验室',
+    'labs.segShort': '分割',
+    'labs.segNext': '精确到像素',
+    'labs.segName': '像素实验室',
+    'labs.next': '同一张图，换个实验室接着看',
+    'labs.arriveFrom': '这张图片来自',
+    'labs.arriveTail': '，下面已用 MobileNetV2 重新识别。',
+    'labs.arriveReset': '换回默认示例',
+    'labs.loadFail': '带过来的图片没能加载，已换回默认示例。',
+    'labs.handoffFail': '这张图片太大，没能带到下一站；换成示例图再试一试。',
+    'dyn.bridgeTag': '跨站 · 来自{from}',
+    'dyn.bridgeMeta': '{w} × {h} · 跨站带入',
     'nav.aria': '页面导航',
     'nav.demo': '识别演示',
     'nav.concepts': '核心概念',
@@ -212,6 +233,7 @@ export const MESSAGES = {
     'conv.syncPrefix': '图像与上方演示区同步 · 当前：',
     'conv.syncSample': '示例「{name}」',
     'conv.syncUpload': '你上传的图片',
+    'conv.syncBridge': '跨站带入的图片',
     'conv.readoutHtml': '<b>窗口中心 ({x}, {y})</b>：<code>{terms}</code>{div}{bias} = <b>{raw}</b>，截断到 0–255 后是 <b>{final}</b> —— 这就是右图同一位置的像素值。',
     'conv.formulaBias': '输出 = clamp( Σ 像素 × 权重 + 128 )',
     'conv.formulaPlain': '输出 = clamp( Σ 像素 × 权重 )',
@@ -426,6 +448,27 @@ export const MESSAGES = {
     'nav.skip': 'Skip to the live demo',
     'nav.brandAria': 'Image Classification Lab home',
     'brand.name': 'Image Classification Lab',
+    /* labs · cross-lab bridge */
+    'labs.seriesAria': 'AI Vision Labs',
+    'labs.series': 'AI Vision Labs',
+    'labs.hint': 'One image, three labs',
+    'labs.clsShort': 'Classify',
+    'labs.clsNext': 'What it is',
+    'labs.clsName': 'IMG-CLS-LAB',
+    'labs.detShort': 'Detect',
+    'labs.detNext': 'Where it is',
+    'labs.detName': 'OBJ-DET-LAB',
+    'labs.segShort': 'Segment',
+    'labs.segNext': 'Which pixels',
+    'labs.segName': 'SEG-LAB',
+    'labs.next': 'Same image, another lab',
+    'labs.arriveFrom': 'This image came from',
+    'labs.arriveTail': ' — re-classified below with MobileNetV2.',
+    'labs.arriveReset': 'Back to default sample',
+    'labs.loadFail': 'The shared image could not be loaded — showing the default sample.',
+    'labs.handoffFail': 'This image is too large to pass along — try a sample image instead.',
+    'dyn.bridgeTag': 'Shared · from {from}',
+    'dyn.bridgeMeta': '{w} × {h} · shared image',
     'nav.aria': 'Main navigation',
     'nav.demo': 'Live Demo',
     'nav.concepts': 'Concepts',
@@ -627,6 +670,7 @@ export const MESSAGES = {
     'conv.syncPrefix': 'Synced with the demo above · current: ',
     'conv.syncSample': 'sample “{name}”',
     'conv.syncUpload': 'your uploaded image',
+    'conv.syncBridge': 'shared image',
     'conv.readoutHtml': '<b>Window center ({x}, {y})</b>: <code>{terms}</code>{div}{bias} = <b>{raw}</b>, clamped to 0–255 gives <b>{final}</b> — the pixel value at the same position on the right.',
     'conv.formulaBias': 'output = clamp( Σ pixel × weight + 128 )',
     'conv.formulaPlain': 'output = clamp( Σ pixel × weight )',
@@ -839,6 +883,13 @@ const STORAGE_KEY = 'img-cls-lab-lang';
 const supported = ['zh', 'en'];
 
 function detectLang() {
+  // 跨站链接会带上 ?lang=en / ?lang=zh，首次打开即与来源站同语言
+  try {
+    const q = new URLSearchParams(location.search).get('lang');
+    if (supported.includes(q)) return q;
+  } catch {
+    /* ignore */
+  }
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (supported.includes(saved)) return saved;

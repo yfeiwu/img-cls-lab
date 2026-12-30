@@ -2,6 +2,7 @@ import { IMAGENET_ZH } from './data/imagenet-zh.js';
 import { IMAGENET_EN } from './data/imagenet-en.js';
 import { $, $$, softmax, formatPct, toast, loadImage } from './utils.js';
 import { t, getLang } from './i18n.js';
+import { initLabs, takeArrival, fetchArrivalImage, makeShareDataUrl, labLabel, clearArrivalUrl } from './labs.js';
 
 const MODEL_URL = 'model/model.json';
 const INPUT_SIZE = 224;
@@ -57,6 +58,7 @@ export function initClassifier() {
   const heroUploadBtn = $('#heroUploadBtn');
   const fileInput = $('#fileInput');
   const sampleStrip = $('#sampleStrip');
+  let labsCtl = null; // 跨站联动控制器（在启动前赋值）
   const resultLoading = $('#resultLoading');
   const resultLive = $('#resultLive');
   const resultError = $('#resultError');
@@ -601,6 +603,11 @@ export function initClassifier() {
     });
 
     syncConvSource();
+    if (labsCtl) {
+      if (next.fromId) labsCtl.arriveFrom(next.fromId);
+      else labsCtl.hideArrival();
+      labsCtl.refresh();
+    }
   }
 
   /* ---------- sample images ---------- */
@@ -644,6 +651,7 @@ export function initClassifier() {
           sourceCanvas,
           previewUrl: sample.file,
           isUpload: false,
+          share: { kind: 'url', url: new URL(sample.file, location.href).href },
         },
         {
           metaKey: 'dyn.sampleMeta',
@@ -726,6 +734,7 @@ export function initClassifier() {
     }
 
     const sourceCanvas = buildSquareSource(drawable, width, height);
+    const shared = makeShareDataUrl(drawable, width, height);
     if (drawable && typeof drawable.close === 'function') drawable.close();
 
     setMode('normal', { silent: true });
@@ -738,6 +747,7 @@ export function initClassifier() {
         sourceCanvas,
         previewUrl: url,
         isUpload: true,
+        share: shared ? { kind: 'data', dataUrl: shared } : null,
       },
       {
         metaKey: 'dyn.uploadMeta',
@@ -748,6 +758,48 @@ export function initClassifier() {
       }
     );
     await analyze();
+  }
+
+  /* ---------- 跨站接力：加载从另外两个实验室带过来的同一张图片 ---------- */
+  async function loadBridge(arrival) {
+    const token = ++selectToken;
+    setMode('normal', { silent: true });
+    showState('loading');
+    dropzone.classList.add('is-scanning');
+    try {
+      const img = await fetchArrivalImage(arrival);
+      if (token !== selectToken) return false;
+      const fromName = labLabel(arrival.from);
+      const sourceCanvas = buildSquareSource(img, img.naturalWidth, img.naturalHeight, fromName);
+      const share =
+        arrival.kind === 'url' ? { kind: 'url', url: arrival.url } : { kind: 'data', dataUrl: arrival.url };
+      attachCurrent(
+        {
+          key: 'bridge:' + Date.now(),
+          label: t('dyn.bridgeTag', { from: fromName }),
+          shortName: fromName,
+          sourceCanvas,
+          previewUrl: arrival.url,
+          isUpload: false,
+          share,
+          fromId: arrival.from || null,
+        },
+        {
+          metaKey: 'dyn.bridgeMeta',
+          metaVars: { w: img.naturalWidth, h: img.naturalHeight },
+          tagKey: 'dyn.bridgeTag',
+          tagVars: { from: fromName },
+          convNameKey: 'conv.syncBridge',
+          convNameVars: null,
+          sampleId: null,
+        }
+      );
+      await analyze();
+      return true;
+    } catch (err) {
+      if (token === selectToken) console.warn('[img-cls-lab] shared image failed:', err);
+      return false;
+    }
   }
 
   /* ---------- events ---------- */
@@ -830,10 +882,24 @@ export function initClassifier() {
   setMode('normal', { silent: true });
   showState('loading');
 
+  // 跨站联动：顶部系列条、结果区「同图接力」与到达横幅
+  labsCtl = initLabs({
+    getShare: () => (current && current.share ? current.share : null),
+    getDefault: () => selectSample('cat'),
+  });
+
   // 稍等首屏绘制完成后再开始加载示例与模型
-  const start = () => {
+  const start = async () => {
     if (initialised) return;
     initialised = true;
+    const arrival = takeArrival();
+    let arrived = false;
+    if (arrival) arrived = await loadBridge(arrival);
+    if (arrived) return;
+    if (arrival) {
+      toast(t('labs.loadFail'));
+      clearArrivalUrl();
+    }
     selectSample('cat');
   };
   if ('requestIdleCallback' in window) {
@@ -847,7 +913,12 @@ export function initClassifier() {
     modeDesc.textContent = t(MODES[currentMode].descKey);
     gridToggle.textContent = pixelGrid.hidden ? t('demo.gridOff') : t('demo.gridOn');
     buildSampleStrip();
+    if (labsCtl) labsCtl.refresh();
     if (current) {
+      if (current.fromId) {
+        current.tagVars = { from: labLabel(current.fromId) };
+        current.label = t('dyn.bridgeTag', { from: labLabel(current.fromId) });
+      }
       stageTag.textContent = t(current.tagKey, resolveVars(current.tagVars));
       inputMeta.textContent = t(current.metaKey, current.metaVars);
       syncConvSource();
