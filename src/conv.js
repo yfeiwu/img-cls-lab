@@ -72,16 +72,14 @@ export function initConvLab() {
 
   function drawGrayscaleToCanvases() {
     const imgData = originalCtx.createImageData(N, N);
-    const outData = outputCtx.createImageData(N, N);
     for (let i = 0; i < N * N; i++) {
-      const g = Math.round(gray[i]);
+      const g = gray[i];
       const o = i * 4;
       imgData.data[o] = imgData.data[o + 1] = imgData.data[o + 2] = g;
       imgData.data[o + 3] = 255;
     }
     originalCtx.putImageData(imgData, 0, 0);
     originalCanvas.dataset.ready = '1';
-    void outData;
   }
 
   function loadSource(canvas) {
@@ -96,7 +94,8 @@ export function initConvLab() {
     const data = tctx.getImageData(0, 0, N, N).data;
     for (let i = 0; i < N * N; i++) {
       const o = i * 4;
-      gray[i] = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+      // 灰度先取整为整数：保证画布像素、乘加算式各项与最终数值严格一致
+      gray[i] = Math.round(0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]);
     }
     hasImage = true;
     drawGrayscaleToCanvases();

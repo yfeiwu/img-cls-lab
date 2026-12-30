@@ -17,7 +17,7 @@ npm run build      # 构建到 dist/（含离线模型、字体、示例图）
 npm run preview    # 预览构建产物 http://127.0.0.1:4173
 ```
 
-> 构建脚本采用 `vite build && node scripts/copy-public.mjs`，因为 `vite.config.js` 中设置了 `publicDir: false`，静态资源在构建后由跨平台 Node 脚本复制进 `dist/`，不依赖 POSIX `cp`。站点内所有资源（模型、字体、示例图、脚本）都使用相对路径，`base` 为 `'./'`，因此 `dist/` 既可以放在域名根目录，也可以直接放在任意子路径下。
+> 构建脚本采用 `vite build && node scripts/copy-public.mjs`，因为 `vite.config.js` 中设置了 `publicDir: false`，静态资源在构建后由跨平台 Node 脚本复制进 `dist/`，不依赖 POSIX `cp`；开发模式下由 `vite.config.js` 内置的 `servePublicInDev` 中间件提供 `public/` 下的模型、字体与示例图访问。站点内所有资源（模型、字体、示例图、脚本）都使用相对路径，`base` 为 `'./'`，因此 `dist/` 既可以放在域名根目录，也可以直接放在任意子路径下。
 
 ### 在线演示（GitHub Pages）
 
@@ -110,7 +110,7 @@ npm run build      # build to dist/ (offline model, fonts, sample images)
 npm run preview    # preview the build at http://127.0.0.1:4173
 ```
 
-> The build script is `vite build && node scripts/copy-public.mjs`. Because `vite.config.js` sets `publicDir: false`, static assets are copied into `dist/` by a cross-platform Node script rather than POSIX `cp`. All resources (model, fonts, samples, scripts) use relative paths with `base: './'`, so `dist/` works both at a domain root and under any subpath.
+> The build script is `vite build && node scripts/copy-public.mjs`. Because `vite.config.js` sets `publicDir: false`, static assets are copied into `dist/` by a cross-platform Node script rather than POSIX `cp`; in development, the built-in `servePublicInDev` middleware in `vite.config.js` serves `public/` assets (model, fonts, samples). All resources (model, fonts, samples, scripts) use relative paths with `base: './'`, so `dist/` works both at a domain root and under any subpath.
 
 ### Live demo (GitHub Pages)
 

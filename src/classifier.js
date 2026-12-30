@@ -96,6 +96,7 @@ export function initClassifier() {
   let currentMode = 'normal';
   let baseline = null; // { key, prob, zh }
   let runToken = 0;
+  let selectToken = 0; // 图片选择序号：防止慢速解码的旧图覆盖后选的新图
   let initialised = false;
   let modelStatusKey = 'dyn.modelLoading';
   let modelStatusShortKey = 'dyn.modelLoadingShort';
@@ -616,14 +617,10 @@ export function initClassifier() {
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
-    sampleStrip.addEventListener('click', (e) => {
-      const btn = e.target.closest('.sample-btn');
-      if (!btn) return;
-      selectSample(btn.dataset.id);
-    });
   }
 
   async function selectSample(id) {
+    const token = ++selectToken;
     const sample = SAMPLES.find((s) => s.id === id) || SAMPLES[0];
     setMode('normal', { silent: true });
     // 先同步选中态，再加载图片
@@ -636,6 +633,7 @@ export function initClassifier() {
     dropzone.classList.add('is-scanning');
     try {
       const img = await loadImage(sample.file);
+      if (token !== selectToken) return;
       const sampleName = t(sample.nameKey);
       const sourceCanvas = buildSquareSource(img, img.naturalWidth, img.naturalHeight, sampleName);
       attachCurrent(
@@ -659,6 +657,7 @@ export function initClassifier() {
       );
       await analyze();
     } catch (err) {
+      if (token !== selectToken) return;
       console.error(t('dyn.consoleErrPrefix'), 'Sample image load failed:', err);
       lastErrorKey = 'dyn.errSample';
       errorText.textContent = t(lastErrorKey);
@@ -690,6 +689,7 @@ export function initClassifier() {
       return;
     }
 
+    const token = ++selectToken;
     const url = URL.createObjectURL(file);
     let drawable = null;
     let width = 0;
@@ -714,7 +714,14 @@ export function initClassifier() {
       if (!width || !height) throw new Error('图片尺寸无效');
     } catch (err) {
       URL.revokeObjectURL(url);
+      if (token !== selectToken) return;
       toast(t('dyn.toastUnreadable'));
+      return;
+    }
+
+    if (token !== selectToken) {
+      URL.revokeObjectURL(url);
+      if (drawable && typeof drawable.close === 'function') drawable.close();
       return;
     }
 
@@ -744,6 +751,12 @@ export function initClassifier() {
   }
 
   /* ---------- events ---------- */
+  // 事件委托只绑定一次；语言切换重建按钮 DOM 时不会重复叠加监听器
+  sampleStrip.addEventListener('click', (e) => {
+    const btn = e.target.closest('.sample-btn');
+    if (!btn) return;
+    selectSample(btn.dataset.id);
+  });
   uploadBtn.addEventListener('click', openFilePicker);
   heroUploadBtn.addEventListener('click', () => {
     const demo = $('#demo');
