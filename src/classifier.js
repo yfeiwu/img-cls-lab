@@ -1,13 +1,19 @@
+import * as ort from 'onnxruntime-web/wasm';
 import { IMAGENET_ZH } from './data/imagenet-zh.js';
 import { IMAGENET_EN } from './data/imagenet-en.js';
 import { $, $$, softmax, formatPct, toast, loadImage } from './utils.js';
 import { t, getLang } from './i18n.js';
 import { initLabs, takeArrival, fetchArrivalImage, makeShareDataUrl, labLabel, clearArrivalUrl } from './labs.js';
+import { CLS_MODELS, DEFAULT_CLS_MODEL_ID, getClsModel } from './models.js';
 
 const MODEL_URL = 'model/model.json';
 const INPUT_SIZE = 224;
 const SOURCE_SIZE = 420;
 const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 52;
+
+// ImageNet 归一化（TorchVision 分类模型的标准预处理）
+const IMAGENET_MEAN = [0.485, 0.456, 0.406];
+const IMAGENET_STD = [0.229, 0.224, 0.225];
 
 const SAMPLES = [
   { id: 'cat', nameKey: 'dyn.sampleCat', file: 'samples/cat.jpg' },
@@ -36,12 +42,6 @@ const MODES = {
 };
 
 const BAR_COLORS = ['#FF6B3D', '#F4C55B', '#46D3B8', '#7FA7E8', '#C2A8F0'];
-
-const FM_STAGES = [
-  { node: 'module_apply_default/MobilenetV2/Conv/Relu6', shapes: '112 × 112 × 32' },
-  { node: 'module_apply_default/MobilenetV2/expanded_conv_5/project/BatchNorm/FusedBatchNorm/Mul', shapes: '28 × 28 × 32' },
-  { node: 'module_apply_default/MobilenetV2/Conv_1/Relu6', shapes: '7 × 7 × 1280' },
-];
 
 export function initClassifier() {
   /* ---------- DOM ---------- */
@@ -81,6 +81,11 @@ export function initClassifier() {
   const modelStatusText = $('#modelStatusText');
   const navModelPill = $('#navModelPill');
   const navModelText = $('#navModelText');
+  const modelChips = $('#modelChips');
+  const modelTag = $('#modelTag');
+  const modelDesc = $('#modelDesc');
+  const modelSpecs = $('#modelSpecs');
+  const fmShapeEls = $$('.fm-shape');
   const heroTopZh = $('#heroTopZh');
   const heroTopProb = $('#heroTopProb');
   const heroTopEn = $('#heroTopEn');
@@ -89,6 +94,10 @@ export function initClassifier() {
   /* ---------- state ---------- */
   let tf = null;
   let tfModel = null;
+  let modelId = DEFAULT_CLS_MODEL_ID;
+  let model = getClsModel(modelId);
+  const ortSessions = new Map(); // 已加载的 ONNX 会话：模型 id → { session, inputName }
+  let ortConfigured = false;
   let modelState = 'idle';
   let modelPromise = null;
   let fmEnabled = true;
@@ -193,12 +202,32 @@ export function initClassifier() {
   }
 
   /* ---------- model ---------- */
-  async function ensureModel() {
-    if (modelState === 'ready' && tfModel) return tfModel;
-    if (modelPromise) return modelPromise;
+  function configureOrt() {
+    if (ortConfigured) return;
+    ortConfigured = true;
+    ort.env.logLevel = 'error';
+    ort.env.wasm.numThreads = 1; // 单线程：无需跨源隔离头（GitHub Pages 默认没有 COOP/COEP）
+    ort.env.wasm.proxy = false;
+    ort.env.wasm.wasmPaths = new URL('vendor/ort/', document.baseURI).href;
+  }
 
-    setModelStatus('loading', 'dyn.modelLoading', 'dyn.modelLoadingShort');
-    modelPromise = (async () => {
+  async function fetchOrtSession(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`model fetch failed: ${url} HTTP ${res.status}`);
+    const buf = await res.arrayBuffer();
+    return ort.InferenceSession.create(buf, {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all',
+    });
+  }
+
+  function cachedRuntime(m) {
+    if (m.kind === 'tfjs') return tfModel;
+    return ortSessions.get(m.id) || null;
+  }
+
+  async function loadModelRuntime(m) {
+    if (m.kind === 'tfjs') {
       const mod = await import('@tensorflow/tfjs');
       tf = mod;
       try {
@@ -209,26 +238,46 @@ export function initClassifier() {
         await tf.setBackend('cpu');
         await tf.ready();
       }
-      const model = await tf.loadGraphModel(MODEL_URL);
-      tfModel = model;
-
+      const graph = await tf.loadGraphModel(MODEL_URL);
+      tfModel = graph;
       // 预热：提前编译着色器 / 分配显存，避免第一次推理特别慢
       const warm = tf.zeros([1, INPUT_SIZE, INPUT_SIZE, 3]);
-      const out = tfModel.predict(warm);
+      const out = graph.predict(warm);
       await out.data();
       out.dispose();
       warm.dispose();
+      return graph;
+    }
+    configureOrt();
+    const session = await fetchOrtSession(m.url);
+    // 预热：第一次 run 会编译 wasm 算子，先空跑一次全零输入
+    const warm = new ort.Tensor('float32', new Float32Array(3 * INPUT_SIZE * INPUT_SIZE), [1, 3, INPUT_SIZE, INPUT_SIZE]);
+    await session.run({ [session.inputNames[0]]: warm });
+    const rt = { kind: 'ort', session, inputName: session.inputNames[0] };
+    ortSessions.set(m.id, rt);
+    return rt;
+  }
 
-      setModelStatus('ready', 'dyn.modelReady', 'nav.modelReady');
-      return tfModel;
-    })();
-
+  async function ensureModel() {
+    const m = model;
+    const cached = cachedRuntime(m);
+    if (cached) {
+      if (modelState !== 'ready') setModelStatus('ready', 'dyn.modelReady', 'nav.modelReady');
+      return cached;
+    }
+    if (modelPromise) return modelPromise;
+    setModelStatus('loading', 'dyn.modelLoading', 'dyn.modelLoadingShort');
+    const p = loadModelRuntime(m);
+    modelPromise = p;
     try {
-      return await modelPromise;
+      const rt = await p;
+      if (model.id === m.id) setModelStatus('ready', 'dyn.modelReady', 'nav.modelReady');
+      return rt;
     } catch (err) {
-      modelState = 'error';
-      modelPromise = null;
-      setModelStatus('error', 'dyn.modelFailed', 'nav.modelError');
+      if (model.id === m.id) {
+        modelPromise = null;
+        setModelStatus('error', 'dyn.modelFailed', 'nav.modelError');
+      }
       throw err;
     }
   }
@@ -267,9 +316,10 @@ export function initClassifier() {
 
   async function computeFeatureMaps(input) {
     if (!fmEnabled) return null;
+    const nodes = model.fmNodes || [];
     try {
       return await runGraph(async () => {
-        const outputs = tfModel.execute(input, FM_STAGES.map((s) => s.node));
+        const outputs = tfModel.execute(input, nodes);
         const tensors = Array.isArray(outputs) ? outputs : [outputs];
         const stages = [];
         try {
@@ -284,7 +334,7 @@ export function initClassifier() {
         } finally {
           tensors.forEach((t) => t.dispose());
         }
-        return stages.length === FM_STAGES.length ? stages : null;
+        return stages.length === nodes.length ? stages : null;
       });
     } catch (err) {
       fmEnabled = false;
@@ -294,6 +344,53 @@ export function initClassifier() {
       }
       return null;
     }
+  }
+
+  // ONNX 模型：seenCanvas 224×224 → NCHW Float32（ImageNet 均值 / 标准差归一化）
+  function prepareOrtInput() {
+    const img = seenCtx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE);
+    const d = img.data;
+    const px = INPUT_SIZE * INPUT_SIZE;
+    const out = new Float32Array(3 * px);
+    for (let p = 0; p < px; p++) {
+      const o = p * 4;
+      out[p] = (d[o] / 255 - IMAGENET_MEAN[0]) / IMAGENET_STD[0];
+      out[px + p] = (d[o + 1] / 255 - IMAGENET_MEAN[1]) / IMAGENET_STD[1];
+      out[2 * px + p] = (d[o + 2] / 255 - IMAGENET_MEAN[2]) / IMAGENET_STD[2];
+    }
+    return out;
+  }
+
+  // 特征图是 NCHW，界面里的 pickChannels / renderFeatureMaps 按 NHWC 读取
+  function nchwToNhwc(src, c, h, w) {
+    const px = h * w;
+    const out = new Float32Array(px * c);
+    for (let ch = 0; ch < c; ch++) {
+      const base = ch * px;
+      for (let p = 0; p < px; p++) out[p * c + ch] = src[base + p];
+    }
+    return out;
+  }
+
+  async function runOrt(rt) {
+    const tensor = new ort.Tensor('float32', prepareOrtInput(), [1, 3, INPUT_SIZE, INPUT_SIZE]);
+    const outputs = await rt.session.run({ [rt.inputName]: tensor });
+    const logits = outputs.logits;
+    if (!logits) throw new Error('logits output missing');
+    const probs = softmax(logits.data);
+    let stages = null;
+    if (fmEnabled) {
+      const list = [];
+      for (const name of ['feat0', 'feat1', 'feat2']) {
+        const out = outputs[name];
+        if (!out || out.dims.length !== 4) continue;
+        const [, c, h, w] = out.dims;
+        const data = nchwToNhwc(out.data, c, h, w);
+        list.push({ h, w, c, data, picks: pickChannels(data, h, w, c, 4) });
+      }
+      if (list.length === 3) stages = list;
+    }
+    return { probs, stages };
   }
 
   function pickChannels(data, h, w, c, count) {
@@ -504,47 +601,141 @@ export function initClassifier() {
     if (!silent && current) analyze();
   }
 
-  async function analyze() {
-    if (!current) return;
-    const token = ++runToken;
-    const mode = currentMode;
-
-    makeSeenImage(mode);
-    dropzone.classList.add('is-scanning');
-    showState('loading');
+  /* ---------- model zoo UI ---------- */
+  function setLoadingTexts() {
     if (modelState === 'ready') {
       loadingTitle.textContent = t('dyn.inferTitle');
       loadingSub.textContent = t('dyn.inferSub');
     } else {
-      loadingTitle.textContent = t('dyn.loadingTitle');
-      loadingSub.textContent = t('dyn.loadingSub');
+      loadingTitle.textContent = t('model.loadingTitle', { name: model.name });
+      loadingSub.textContent = t('model.loadingSub', { size: model.size });
     }
+  }
+
+  function buildModelChips() {
+    if (!modelChips) return;
+    modelChips.innerHTML = '';
+    CLS_MODELS.forEach((m) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'model-chip';
+      btn.dataset.model = m.id;
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', 'false');
+      btn.tabIndex = -1;
+      const name = document.createElement('b');
+      name.textContent = m.name;
+      const sub = document.createElement('small');
+      sub.textContent = t(m.chipKey);
+      btn.append(name, sub);
+      btn.addEventListener('click', () => selectModel(m.id));
+      modelChips.appendChild(btn);
+    });
+  }
+
+  function updateModelUI() {
+    if (modelChips) {
+      $$('.model-chip', modelChips).forEach((btn) => {
+        const on = btn.dataset.model === model.id;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-checked', on ? 'true' : 'false');
+        btn.tabIndex = on ? 0 : -1;
+      });
+    }
+    if (modelTag) modelTag.textContent = t(model.tagKey);
+    if (modelDesc) modelDesc.textContent = t(model.descKey);
+    if (modelSpecs) {
+      modelSpecs.textContent = [
+        `${t('model.specParams')} ${model.params}`,
+        `${t('model.specAcc')} ${model.acc}%`,
+        `${t('model.specSize')} ${model.size}`,
+        `${t('model.specEngine')} ${model.engine}`,
+      ].join(' · ');
+    }
+    fmShapeEls.forEach((el, i) => {
+      if (model.fmShapes[i]) el.textContent = model.fmShapes[i];
+    });
+  }
+
+  function resetPerModelOutput() {
+    baseline = null;
+    lastTop5 = null;
+    lastErrorKey = null;
+    modeDelta.hidden = true;
+  }
+
+  async function selectModel(id) {
+    const next = getClsModel(id);
+    if (next.id !== id) return;
+    if (id === modelId && (modelState === 'ready' || modelState === 'loading')) return;
+    modelId = id;
+    model = next;
+    modelPromise = null;
+    resetPerModelOutput();
+    setMode('normal', { silent: true });
+    updateModelUI();
+    const cached = cachedRuntime(next);
+    if (cached) {
+      setModelStatus('ready', 'dyn.modelReady', 'nav.modelReady');
+    } else {
+      modelState = 'idle';
+      setModelStatus('loading', 'dyn.modelLoading', 'dyn.modelLoadingShort');
+    }
+    if (!current) return;
+    // 清掉旧模型的概率条，避免加载期间把上一个模型的答案当成新模型的结果
+    probList.innerHTML = '';
+    restProb.textContent = '—';
+    top1Zh.textContent = '—';
+    top1En.textContent = '—';
+    top1Prob.textContent = '0';
+    featureMapsEl.hidden = true;
+    await analyze();
+  }
+
+  async function analyze() {
+    if (!current) return;
+    const token = ++runToken;
+    const mode = currentMode;
+    const activeModel = model;
+
+    makeSeenImage(mode);
+    dropzone.classList.add('is-scanning');
+    showState('loading');
+    setLoadingTexts();
 
     try {
-      await ensureModel();
+      const rt = await ensureModel();
       if (token !== runToken) return;
 
-      const input = tf.tidy(() => {
-        // 模型输入：像素缩放到 [-1, 1]，并增加 batch 维度
-        return tf.browser.fromPixels(seenCanvas).toFloat().div(127.5).sub(1).expandDims(0);
-      });
-
-      let stages = null;
-      try {
-        const probs = await predictProbs(input);
+      if (activeModel.kind === 'tfjs') {
+        const input = tf.tidy(() => {
+          // 模型输入：像素缩放到 [-1, 1]，并增加 batch 维度
+          return tf.browser.fromPixels(seenCanvas).toFloat().div(127.5).sub(1).expandDims(0);
+        });
+        let stages = null;
+        try {
+          const probs = await predictProbs(input);
+          if (token !== runToken) return;
+          // 先呈现分类结果，再提取中间层特征图：不让特征图渲染拖慢主结果的显示
+          lastTop5 = topKFromProbs(probs, 5);
+          lastMode = mode;
+          renderResult(lastTop5, mode);
+          stages = await computeFeatureMaps(input);
+        } finally {
+          input.dispose();
+        }
         if (token !== runToken) return;
-        // 先呈现分类结果，再提取中间层特征图：不让特征图渲染拖慢主结果的显示
+        if (stages) renderFeatureMaps(stages);
+        else featureMapsEl.hidden = true;
+      } else {
+        const { probs, stages } = await runOrt(rt);
+        if (token !== runToken) return;
         lastTop5 = topKFromProbs(probs, 5);
         lastMode = mode;
         renderResult(lastTop5, mode);
-        stages = await computeFeatureMaps(input);
-      } finally {
-        input.dispose();
+        if (stages) renderFeatureMaps(stages);
+        else featureMapsEl.hidden = true;
       }
-
-      if (token !== runToken) return;
-      if (stages) renderFeatureMaps(stages);
-      else featureMapsEl.hidden = true;
     } catch (err) {
       if (token !== runToken) return;
       console.error(t('dyn.consoleErrPrefix'), 'Recognition failed:', err);
@@ -872,12 +1063,30 @@ export function initClassifier() {
     if (modelState === 'error') {
       modelPromise = null;
       modelState = 'idle';
+      if (model.kind === 'ort') ortSessions.delete(model.id);
+      else tfModel = null;
     }
     analyze();
   });
 
+  // 模型选择器：方向键在四个模型间移动并立即切换
+  if (modelChips) {
+    modelChips.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const idx = CLS_MODELS.findIndex((m) => m.id === modelId);
+      const next = CLS_MODELS[(idx + step + CLS_MODELS.length) % CLS_MODELS.length];
+      selectModel(next.id);
+      const btn = modelChips.querySelector(`[data-model="${next.id}"]`);
+      if (btn) btn.focus();
+    });
+  }
+
   // 初始状态
   setModelStatus('loading', 'dyn.modelLoading', 'dyn.modelLoadingShort');
+  buildModelChips();
+  updateModelUI();
   buildSampleStrip();
   setMode('normal', { silent: true });
   showState('loading');
@@ -912,6 +1121,8 @@ export function initClassifier() {
     setModelStatus(modelState, modelStatusKey, modelStatusShortKey);
     modeDesc.textContent = t(MODES[currentMode].descKey);
     gridToggle.textContent = pixelGrid.hidden ? t('demo.gridOff') : t('demo.gridOn');
+    buildModelChips();
+    updateModelUI();
     buildSampleStrip();
     if (labsCtl) labsCtl.refresh();
     if (current) {
@@ -925,10 +1136,7 @@ export function initClassifier() {
     }
     if (lastTop5 && !resultLive.hidden) renderResult(lastTop5, lastMode);
     if (!resultError.hidden && lastErrorKey) errorText.textContent = t(lastErrorKey);
-    if (!resultLoading.hidden) {
-      loadingTitle.textContent = t(modelState === 'ready' ? 'dyn.inferTitle' : 'dyn.loadingTitle');
-      loadingSub.textContent = t(modelState === 'ready' ? 'dyn.inferSub' : 'dyn.loadingSub');
-    }
+    if (!resultLoading.hidden) setLoadingTexts();
   });
 
   return {

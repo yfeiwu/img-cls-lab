@@ -210,6 +210,20 @@
               </div>
             </div>
 
+            <!-- 模型选择器：同一个分类任务，四种不同架构 -->
+            <div class="model-bar" id="modelBar">
+              <div class="model-bar-head">
+                <span class="model-bar-label" data-i18n="model.label">模型</span>
+                <span class="model-bar-note" data-i18n="model.barNote">切换模型会重新加载权重，并在同一张图上重跑推理</span>
+              </div>
+              <div class="model-chips" id="modelChips" role="radiogroup" aria-label="选择分类模型" data-i18n-attr="aria-label:model.aria"></div>
+              <div class="model-info">
+                <span class="model-tag" id="modelTag"></span>
+                <p class="model-desc" id="modelDesc"></p>
+                <p class="model-specs" id="modelSpecs"></p>
+              </div>
+            </div>
+
             <div class="console-grid">
               <!-- 输入区 -->
               <div class="input-pane">
@@ -262,8 +276,8 @@
                 <!-- 加载态 -->
                 <div class="result-state state-loading" id="resultLoading">
                   <div class="loading-orb" aria-hidden="true"><i></i><i></i><i></i></div>
-                  <strong id="loadingTitle" data-i18n="dyn.loadingTitle">正在加载 MobileNetV2 模型…</strong>
-                  <p id="loadingSub" data-i18n="dyn.loadingSub">首次打开需要读取约 14 MB 的本地模型文件，通常只需几秒。</p>
+                  <strong id="loadingTitle">正在加载 MobileNetV2 模型…</strong>
+                  <p id="loadingSub">首次打开需要读取约 14 MB 的本地模型文件，通常只需几秒。</p>
                   <div class="skeleton-lines" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
                 </div>
 

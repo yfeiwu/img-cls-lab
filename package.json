@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "识相实验室：面向初学者的图像分类互动演示网站",
+  "description": "识相实验室：面向初学者的图像分类互动演示网站（MobileNetV2 / MobileNetV3-Large / EfficientNet-B0 / ResNet50，TensorFlow.js 与 ONNX Runtime Web 纯浏览器本地推理）",
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/copy-public.mjs",
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@tensorflow/tfjs": "^4.22.0",
+    "onnxruntime-web": "^1.31.1",
     "vite": "^8.4.5"
   },
   "devDependencies": {
